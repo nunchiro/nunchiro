@@ -40,11 +40,19 @@ static COMING: Mutex<BTreeMap<(PathBuf, String), Coming>> = Mutex::new(BTreeMap:
 
 /// The caller made sure that the relay of another Mac asks.
 pub(crate) fn step(home: &Path, source: String, step: CopyStep) -> Response {
+    if !super::READY {
+        return Err("this version keeps no copies of other Macs yet".into());
+    }
     if !crate::machines::health::valid_peer_id(&source) {
         return Err("invalid machine id".into());
     }
     if source == crate::machines::health::machine_id(home) {
         return Err("this is the same Mac: its copy belongs on another one".into());
+    }
+    // At both ends: the link can go away in between. An open SSH connection alone is no link.
+    if !matches!(step, CopyStep::Piece { .. }) && !crate::machines::meta::may_write(home, &source)?
+    {
+        return Err("that Mac is not linked here with the right to write".into());
     }
     // One at a time, also during the check: two would share the side files.
     let mut all = COMING.lock().unwrap_or_else(|e| e.into_inner());

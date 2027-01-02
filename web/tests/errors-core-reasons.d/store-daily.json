@@ -2,5 +2,7 @@
  "invalid machine id": "guard: only the core of another Mac sends a copy, over its relay; no window request does",
  "the copy changed on its way": "guard: only the core of another Mac sends a copy, over its relay; no window request does",
  "the next piece begins at {}": "guard: only the core of another Mac sends a copy, over its relay; no window request does",
- "this is the same Mac: its copy belongs on another one": "guard: only the core of another Mac sends a copy, over its relay; no window request does"
+ "this is the same Mac: its copy belongs on another one": "guard: only the core of another Mac sends a copy, over its relay; no window request does",
+ "this version keeps no copies of other Macs yet": "guard: only the core of another Mac sends a copy, over its relay; no window request does",
+ "that Mac is not linked here with the right to write": "guard: only the core of another Mac sends a copy, over its relay; no window request does"
 }

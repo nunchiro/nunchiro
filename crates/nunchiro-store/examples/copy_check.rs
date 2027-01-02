@@ -50,7 +50,7 @@ fn main() -> Result<(), String> {
         return Err("a damaged database was opened".into());
     }
     let start = Instant::now();
-    let copy = newest_good(path)?.ok_or("no good copy")?;
+    let copy = newest_good(path, None)?.ok_or("no good copy")?;
     let bytes = fs::metadata(&copy.path).map_err(|e| e.to_string())?.len();
     let back = put_back(path, copy.number, &id)?;
     println!("put back, {bytes} bytes packed: {:?}", start.elapsed());

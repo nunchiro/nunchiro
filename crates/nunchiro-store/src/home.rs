@@ -122,7 +122,8 @@ pub fn offer(home: &Path) -> Result<Option<StoreCopy>, String> {
     if !uses_database(home).unwrap_or(false) {
         return Ok(None);
     }
-    newest_good(&home.join(DATABASE))
+    let store = known(home).ok().flatten().map(|known| known.store);
+    newest_good(&home.join(DATABASE), store.as_deref())
 }
 /// Puts this copy in the place of the database, only after the user said so. The state file is last: after a stop before it
 /// the next start refuses and offers again.
@@ -132,7 +133,24 @@ pub fn put_back(home: &Path, number: u64, id: &str) -> Result<PutBack, String> {
     }
     let back = copies::put_back(&home.join(DATABASE), number, id)?;
     step("back");
+    keep_state(home, &back)?;
     restored(home, id, back.head).map(|()| back)
+}
+/// A state file that cannot be read goes beside the database of before, and is never written over.
+fn keep_state(home: &Path, back: &PutBack) -> Result<(), String> {
+    if known(home).is_ok() {
+        return Ok(());
+    }
+    let kept = back.kept.as_ref().and_then(|k| k.file_name()?.to_str());
+    let mut name = format!("{}.state", kept.unwrap_or("nunchiro.db.kept-0"));
+    let moved = (|| {
+        while there(&home.join(&name))? {
+            name.push_str("-1");
+        }
+        fs::rename(home.join(STATE), home.join(&name))?;
+        sync(home)
+    })();
+    moved.map_err(|e| said(&format!("{STATE} cannot be kept"), &e))
 }
 /// As `put_back`, from a file, for example a copy that another Mac kept. Also in a home that has no tasks yet.
 pub fn put_back_file(home: &Path, file: &Path, id: &str) -> Result<PutBack, String> {
@@ -154,12 +172,12 @@ pub fn put_back_file(home: &Path, file: &Path, id: &str) -> Result<PutBack, Stri
             }
         }
     }
-    // Only for a good file: a home that keeps older apps out and has no database does not start.
-    let ready = || match used {
-        true => Ok(()),
-        false => bar(home).map_err(|e| said("older apps cannot be kept out", &e)),
-    };
+    // Only for a good file: a home that keeps older apps out and has no database does not start. Each time, also in a home
+    // that is used: the try before can have stopped in the middle of it.
+    let ready = || bar(home).map_err(|e| said("older apps cannot be kept out", &e));
     let back = copies::put_back_file(&home.join(DATABASE), file, id, ready)?;
+    step("back");
+    keep_state(home, &back)?;
     restored(home, id, back.head).map(|()| back)
 }
 /// The place for a copy of another Mac. `source` is one plain name: the caller checked it. This home may use its files.

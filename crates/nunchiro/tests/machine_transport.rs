@@ -3667,12 +3667,14 @@ fn a_copy_of_the_task_database_comes_only_over_the_relay() {
         writeln!(relay.stdin.take().unwrap(), "{line}").unwrap();
         serde_json::from_slice(&relay.wait_with_output().unwrap().stdout).unwrap()
     };
-    assert_eq!(relay(begin)["Ok"]["type"], "ack");
-    // The largest piece fits into one request.
+    // Past the owner check; then the lock of `READY` in the core's `database.rs`. The largest piece fits into one request.
     let data = "A".repeat(256 * 1024 / 3 * 4);
-    let piece = relay(put(json!({"do":"piece","at":0,"data":data})));
-    assert_eq!(piece["Err"], "the copy is longer than announced");
-    let end = relay(put(json!({"do":"finish"})));
-    assert_eq!(end["Err"], "no copy is on its way: begin again");
-    assert!(from.join("mac-1").is_dir());
+    for request in [begin, put(json!({"do":"piece","at":0,"data":data}))] {
+        let said = relay(request);
+        assert_eq!(
+            said["Err"],
+            "this version keeps no copies of other Macs yet"
+        );
+    }
+    assert!(!from.exists());
 }

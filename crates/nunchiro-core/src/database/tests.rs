@@ -191,7 +191,16 @@ fn every_file_of_the_database_holds_rights() {
     assert_eq!(find(&home.join("pages")), None);
 }
 
-/// In order, from a Mac with a real id, and only what was announced. A copy on its way is no copy.
+/// The Mac with this id is linked as `source`, and it told its id over that link.
+fn link(home: &Path, id: &str, read_only: bool) {
+    fs::write(home.join("settings.json"), r#"{"machines":{"source":{}}}"#).unwrap();
+    let mut file = crate::machines::policy::MetaFileV2::new();
+    let row = file.machines.entry("source".into()).or_default();
+    row.extra.insert("peer_machine_id".into(), id.into());
+    row.read_only = read_only.then(Default::default);
+    crate::machines::policy::save_v2(home, &file).unwrap();
+}
+/// In order, from a linked Mac with a real id, and only what was announced. A copy on its way is no copy.
 #[test]
 fn a_copy_of_another_mac_comes_in_pieces() {
     use receive::{CopyStep as Step, step};
@@ -203,6 +212,7 @@ fn a_copy_of_another_mac_comes_in_pieces() {
     let copy = nunchiro_store::copies(&home.join("nunchiro.db")).unwrap();
     let bytes = fs::read(&copy[0].path).unwrap();
     let other = tempfile::tempdir().unwrap();
+    link(other.path(), "mac-1", false);
     let kept = other.path().join("nunchiro.db.from/mac-1/nunchiro.db");
     let ask = |what| step(other.path(), "mac-1".into(), what).map(drop);
     let begin = |sha256: String| Step::Begin {
@@ -239,9 +249,17 @@ fn a_copy_of_another_mac_comes_in_pieces() {
             .contains("changed on its way")
     );
     assert!(ask(Step::Finish).unwrap_err().contains("begin again"));
+    let again = sha256.clone();
     ask(begin(sha256)).unwrap();
     ask(piece(0, half)).unwrap();
     ask(piece(half, all)).unwrap();
+    // Taken away, or made Read only, while the copy is on its way.
+    fs::remove_file(other.path().join("settings.json")).unwrap();
+    assert!(ask(Step::Finish).unwrap_err().contains("not linked here"));
+    link(other.path(), "mac-1", true);
+    assert!(ask(Step::Finish).unwrap_err().contains("not linked here"));
+    assert!(ask(begin(again)).unwrap_err().contains("not linked here"));
+    link(other.path(), "mac-1", false);
     ask(Step::Finish).unwrap();
     let kept = nunchiro_store::copies(&kept).unwrap();
     assert_eq!(fs::read(&kept[0].path).unwrap(), bytes);

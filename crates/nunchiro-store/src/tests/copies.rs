@@ -3,7 +3,11 @@ use super::*;
 use crate::copies::{due, too_many};
 use crate::home::arriving;
 use rusqlite::types::Value;
-use std::{collections::BTreeMap, io::Write, os::unix::fs::PermissionsExt};
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+    os::unix::fs::PermissionsExt,
+};
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
@@ -98,7 +102,7 @@ fn an_unreadable_database_is_kept_and_the_last_copy_comes_back_whole() {
     assert_eq!(store.copy_at(T + HOUR - 1), Ok(None));
     let saved = store.read();
     let folder = dir.path().join("nunchiro.db.copies");
-    let only = format!("00000001-{T}.db.gz");
+    let only = format!("00000001-{T}-store-1.db.gz");
     assert_eq!(names(&folder), [only.as_str()]);
     let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!((mode(&folder), mode(&folder.join(&only))), (0o700, 0o600));
@@ -119,7 +123,7 @@ fn an_unreadable_database_is_kept_and_the_last_copy_comes_back_whole() {
     );
 
     assert!(Store::open(&path).is_err());
-    let offer = newest_good(&path).unwrap().unwrap();
+    let offer = newest_good(&path, None).unwrap().unwrap();
     assert_eq!((offer.number, offer.at), (1, T));
     assert_eq!(fs::read(&path).unwrap(), broken.0);
 
@@ -167,7 +171,7 @@ fn a_damaged_copy_is_not_offered_and_does_not_replace_anything() {
     store.copy_at(T + HOUR).unwrap();
     store.copy_at(T + 2 * HOUR).unwrap();
     assert_eq!(
-        newest_good(&path),
+        newest_good(&path, None),
         Err("the task database is open already".into())
     );
     assert!(put_back(&path, 1, "store-2").is_err(), "a core has it");
@@ -181,7 +185,7 @@ fn a_damaged_copy_is_not_offered_and_does_not_replace_anything() {
     let middle = bytes.len() / 2;
     bytes[middle] ^= 1;
     fs::write(&all[1].path, bytes).unwrap();
-    assert_eq!(newest_good(&path).unwrap().map(|c| c.number), Some(1));
+    assert_eq!(newest_good(&path, None).unwrap().map(|c| c.number), Some(1));
 
     let before = names(dir.path());
     for (number, id) in [
@@ -255,6 +259,7 @@ fn copies_come_each_hour_for_two_weeks_then_daily_and_old_ones_go() {
         all.insert(
             0,
             StoreCopy {
+                store: "s".into(),
                 number,
                 at: now,
                 path,
@@ -278,6 +283,7 @@ fn copies_come_each_hour_for_two_weeks_then_daily_and_old_ones_go() {
     all.insert(
         0,
         StoreCopy {
+            store: "s".into(),
             number: number + 1,
             at: now,
             path,
@@ -335,7 +341,7 @@ fn without_space_no_copy_is_called_bad_and_no_older_one_is_offered() {
     drop(store);
     let before = names(dir.path());
     for said in [
-        newest_good(&path).map(drop).unwrap_err(),
+        newest_good(&path, None).map(drop).unwrap_err(),
         put_back(&path, 2, "store-2").map(drop).unwrap_err(),
     ] {
         assert!(
@@ -345,13 +351,13 @@ fn without_space_no_copy_is_called_bad_and_no_older_one_is_offered() {
     }
     assert_eq!(names(dir.path()), before);
     LEFT.set(None);
-    assert_eq!(newest_good(&path).unwrap().unwrap().number, 2);
+    assert_eq!(newest_good(&path, None).unwrap().unwrap().number, 2);
     // A damaged newest one is passed over, also when its end names a huge size.
     let newest = &copies(&path).unwrap()[0].path;
     let bytes = fs::read(newest).unwrap();
     fs::write(newest, &bytes[..bytes.len() / 2]).unwrap();
     LEFT.set(Some(3 << 20));
-    assert_eq!(newest_good(&path).unwrap().unwrap().number, 1);
+    assert_eq!(newest_good(&path, None).unwrap().unwrap().number, 1);
     LEFT.set(None);
 }
 
@@ -370,7 +376,7 @@ fn a_linked_folder_of_copies_is_refused_before_anything_is_removed() {
     let before = names(&other);
     assert!(store.copy_at(T + DAY).is_err());
     drop(store);
-    assert!(newest_good(&path).is_err() && put_back(&path, 1, "store-2").is_err());
+    assert!(newest_good(&path, None).is_err() && put_back(&path, 1, "store-2").is_err());
     assert_eq!(names(&other), before);
 }
 
@@ -392,7 +398,7 @@ fn a_history_that_was_cleaned_still_opens() {
     assert_eq!(store.copy_at(T), Ok(Some(HEAD)));
     assert_eq!(put(&store, "a", "goes on"), Ok(HEAD + 1));
     drop(store);
-    assert_eq!(newest_good(&path).unwrap().unwrap().number, 1);
+    assert_eq!(newest_good(&path, None).unwrap().unwrap().number, 1);
     assert!(Store::open(&path).is_ok());
 }
 
@@ -408,15 +414,15 @@ fn an_error_of_this_mac_during_the_check_offers_no_older_copy() {
     for code in [ffi::SQLITE_FULL, ffi::SQLITE_IOERR_READ, ffi::SQLITE_NOMEM] {
         let e = schema::plain("the copy cannot be read", &error(code));
         CHECK.set(Some(e.clone()));
-        assert_eq!(newest_good(&path), Err(e.clone()));
+        assert_eq!(newest_good(&path, None), Err(e.clone()));
         CHECK.set(Some(e.clone()));
         assert_eq!(put_back(&path, 2, "store-2"), Err(e));
     }
     for code in [ffi::SQLITE_CORRUPT, ffi::SQLITE_NOTADB, ffi::SQLITE_ERROR] {
         CHECK.set(Some(schema::plain("the copy cannot be read", &error(code))));
-        assert_eq!(newest_good(&path).unwrap().unwrap().number, 1);
+        assert_eq!(newest_good(&path, None).unwrap().unwrap().number, 1);
     }
-    assert_eq!(newest_good(&path).unwrap().unwrap().number, 2);
+    assert_eq!(newest_good(&path, None).unwrap().unwrap().number, 2);
 }
 
 /// A packed copy as another Mac sends it, and what that Mac says of it.
@@ -470,7 +476,7 @@ fn a_copy_of_another_mac_is_kept_as_an_own_one() {
         };
         take(home, "m1", &bytes, &told).unwrap();
     }
-    assert_eq!(newest_good(&db).unwrap().unwrap().number, 40);
+    assert_eq!(newest_good(&db, None).unwrap().unwrap().number, 40);
     assert_eq!(copies(&db).unwrap().len(), 30);
     assert!(!of_mac(home, "m2").exists());
 }
@@ -550,4 +556,93 @@ fn no_fifth_mac_and_no_link_is_taken() {
     std::os::unix::fs::symlink(&away, &from).unwrap();
     assert!(take(home, "m1", &bytes, &told).is_err());
     assert_eq!(fs::read_dir(&away).unwrap().count(), 0);
+}
+
+/// The same time and another store: both stay, and each has its own newest and its own number of copies.
+#[test]
+fn copies_of_two_stores_never_count_for_each_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bytes, told) = sent(dir.path(), T);
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    take(home, "m1", &bytes, &told).unwrap();
+    // The other Mac restored it, so it has a new store now.
+    let (first, path) = (told.store.as_str(), dir.path().join("nunchiro.db"));
+    put_back(&path, 1, "store-2").unwrap();
+    let store = Store::open(&path).unwrap();
+    let head = store.read().n;
+    assert!(
+        store.copy_at(T + 1).unwrap().is_some(),
+        "its first one at once"
+    );
+    drop(store);
+    let all = copies(&path).unwrap();
+    let good = |store| newest_good(&path, Some(store)).unwrap().map(|c| c.number);
+    assert_eq!(
+        (good("store-2"), good(first), good("none")),
+        (Some(2), Some(1), None)
+    );
+    let second = fs::read(&all[0].path).unwrap();
+    for day in 0..40 {
+        let told = Told {
+            at: T + day * DAY,
+            bytes: second.len() as u64,
+            store: "store-2".into(),
+            head,
+        };
+        take(home, "m1", &second, &told).unwrap();
+    }
+    let all = copies(&of_mac(home, "m1")).unwrap();
+    let old: Vec<_> = all.iter().filter(|c| c.store == first).collect();
+    assert_eq!((old.len(), all.len()), (1, 31));
+    assert_eq!(fs::read(&old[0].path).unwrap(), bytes);
+    let bad = Told {
+        store: "../x".into(),
+        ..told.clone()
+    };
+    assert!(take(home, "m1", &bytes, &bad).is_err());
+
+    // The same time in one store, but another file: it never takes the name of the first.
+    let mut plain = vec![];
+    flate2::read::GzDecoder::new(&bytes[..])
+        .read_to_end(&mut plain)
+        .unwrap();
+    let mut other = flate2::write::GzEncoder::new(vec![], flate2::Compression::none());
+    other.write_all(&plain).unwrap();
+    let other = other.finish().unwrap();
+    let told = Told {
+        bytes: other.len() as u64,
+        ..told
+    };
+    take(
+        home,
+        "m2",
+        &bytes,
+        &Told {
+            bytes: bytes.len() as u64,
+            ..told.clone()
+        },
+    )
+    .unwrap();
+    take(home, "m2", &other, &told).unwrap();
+    let all = copies(&of_mac(home, "m2")).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(fs::read(&all[1].path).unwrap(), bytes);
+}
+
+/// What a stop left of the last try holds the space that the next one needs.
+#[test]
+fn a_new_try_takes_the_rest_of_the_last_one_away_first() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (bytes, told) = sent(dir.path(), T);
+    take(home.path(), "m1", &bytes, &told).unwrap();
+    let rest = of_mac(home.path(), "m1")
+        .with_extension("db.copies")
+        .join("arriving.gz");
+    fs::write(&rest, "rest").unwrap();
+    LEFT.set(Some(0));
+    assert!(take(home.path(), "m1", &bytes, &told).is_err());
+    LEFT.set(None);
+    assert!(!rest.exists());
 }

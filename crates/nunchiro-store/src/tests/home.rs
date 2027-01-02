@@ -383,3 +383,39 @@ fn a_copy_from_a_file_makes_a_new_home() {
     assert_eq!(fs::read_to_string(back.kept.unwrap()).unwrap(), "damaged");
     assert_eq!(start(&home).unwrap().unwrap().id(), "store-3");
 }
+
+/// The first try stopped between the two halves of keeping older apps out.
+#[test]
+fn a_second_try_from_a_file_still_keeps_an_older_app_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = moved(dir.path()).home;
+    start(&old).unwrap().unwrap().copy_when_due().unwrap();
+    let copy = &crate::copies(&old.join("nunchiro.db")).unwrap()[0].path;
+    let home = dir.path().join("new");
+    fs::create_dir(&home).unwrap();
+    fs::write(home.join("core.lock"), "").unwrap();
+    fs::hard_link(home.join("core.lock"), home.join("core.v2.lock")).unwrap();
+    put_back_file(&home, copy, "store-2").unwrap();
+    assert!(!an_older_app_starts(&home));
+    assert_eq!(start(&home).unwrap().unwrap().id(), "store-2");
+}
+
+#[test]
+fn a_state_file_that_cannot_be_read_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = moved(dir.path()).home;
+    start(&home).unwrap().unwrap().copy_when_due().unwrap();
+    for (id, from_file) in [("store-2", false), ("store-3", true)] {
+        fs::write(home.join("store.state"), format!("{{ {id}")).unwrap();
+        let back = match from_file {
+            false => put_back(&home, 1, id),
+            true => {
+                let copy = crate::copies(&home.join("nunchiro.db")).unwrap();
+                put_back_file(&home, &copy[0].path, id)
+            }
+        };
+        let kept = crate::schema::beside(&back.unwrap().kept.unwrap(), ".state");
+        assert_eq!(fs::read_to_string(kept).unwrap(), format!("{{ {id}"));
+        assert_eq!(start(&home).unwrap().unwrap().id(), id);
+    }
+}

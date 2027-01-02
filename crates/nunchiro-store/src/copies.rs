@@ -1,13 +1,14 @@
 //! The compressed copies beside the database: when one is made, which ones stay, and the way back from one.
 //!
-//! They stand in `<database>.copies` as `<number>-<unix milliseconds>.db.gz`. The number gives the order: a clock can go back.
+//! They stand in `<database>.copies` as `<number>-<unix milliseconds>-<store id>.db.gz`. The number gives the order: a clock can
+//! go back. After a restore the database is another store, and its copies never count for those of the one before.
 use crate::{Store, check_copy, home::step, schema};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use std::{
     collections::BTreeSet,
     ffi::CString,
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Write},
     os::unix::{
         ffi::OsStrExt,
         fs::{DirBuilderExt, OpenOptionsExt},
@@ -33,6 +34,8 @@ pub struct StoreCopy {
     pub number: u64,
     /// When it was made, in unix milliseconds.
     pub at: i64,
+    /// The id of the store that it was made from.
+    pub store: String,
     pub path: PathBuf,
 }
 /// What `put_back` did. The caller now writes the new id and the head into its own state.
@@ -123,9 +126,31 @@ pub fn copies(db: &Path) -> Result<Vec<StoreCopy>, String> {
 }
 fn named(path: PathBuf) -> Option<StoreCopy> {
     let name = path.file_name()?.to_str()?.strip_suffix(".db.gz")?;
-    let (number, at) = name.split_once('-')?;
-    let (number, at) = (number.parse().ok()?, at.parse().ok()?);
-    Some(StoreCopy { number, at, path })
+    let mut parts = name.splitn(3, '-');
+    let (number, at) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    let store = parts.next()?.to_string();
+    Some(StoreCopy {
+        number,
+        at,
+        store,
+        path,
+    })
+}
+/// Only the copies of this store, or of the one that made the newest copy.
+fn of_store(mut all: Vec<StoreCopy>, store: Option<&str>) -> Vec<StoreCopy> {
+    let Some(newest) = all.first() else {
+        return all;
+    };
+    let store = store.unwrap_or(&newest.store).to_string();
+    all.retain(|c| c.store == store);
+    all
+}
+/// The id becomes a part of a file name.
+fn plain_id(store: &str) -> Result<(), String> {
+    let plain = |c: u8| c.is_ascii_alphanumeric() || c == b'-';
+    (!store.is_empty() && store.len() <= 64 && store.bytes().all(plain))
+        .then_some(())
+        .ok_or("the store id is not valid".into())
 }
 /// Makes a private folder, or takes the one that stands. A link in its place would lead the copies away.
 pub(crate) fn own_folder(path: &Path) -> Result<(), String> {
@@ -139,17 +164,30 @@ pub(crate) fn own_folder(path: &Path) -> Result<(), String> {
     Err(format!("the folder of the copies cannot be made: {why}"))
 }
 /// Gives a checked copy its name beside the others, and removes those that are too many.
-fn keep(db: &Path, packed: &Path, at: i64) -> Result<(), String> {
-    let mut all = copies(db)?;
-    // One that is sent again, because its answer was lost, takes its own place.
-    let number = match all.first() {
-        Some(last) if last.at == at => all.remove(0).number,
-        last => last.map_or(1, |c| c.number + 1),
-    };
-    let path = folder(db).join(format!("{number:08}-{at}.db.gz"));
+fn keep(db: &Path, packed: &Path, at: i64, store: &str) -> Result<(), String> {
+    plain_id(store)?;
+    let all = copies(db)?;
+    let number = all.first().map_or(1, |c| c.number + 1);
+    let mut all = of_store(all, Some(store));
+    // One that is sent again, because its answer was lost, stands already.
+    if let Some(last) = all.first().filter(|last| last.at == at)
+        && same(packed, &last.path).map_err(said("the copy cannot be read"))?
+    {
+        return Ok(());
+    }
+    let path = folder(db).join(format!("{number:08}-{at}-{store}.db.gz"));
     let stands = fs::rename(packed, &path).and_then(|()| sync_folder(&path));
     stands.map_err(said("the copy did not get its name"))?;
-    all.insert(0, StoreCopy { number, at, path });
+    let store = store.into();
+    all.insert(
+        0,
+        StoreCopy {
+            number,
+            at,
+            store,
+            path,
+        },
+    );
     for old in too_many(&all) {
         // One that stays is tried again after the next copy.
         let _ = fs::remove_file(&old.path);
@@ -172,6 +210,23 @@ pub(crate) fn too_many(all: &[StoreCopy]) -> Vec<&StoreCopy> {
         *i >= NEWEST && !of_its_day
     });
     gone.map(|(_, c)| c).collect()
+}
+
+fn same(a: &Path, b: &Path) -> io::Result<bool> {
+    let (mut a, mut b) = (old_file(a)?, old_file(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut x, mut y) = (vec![], vec![]);
+    loop {
+        x.clear();
+        y.clear();
+        (&mut a).take(1 << 20).read_to_end(&mut x)?;
+        (&mut b).take(1 << 20).read_to_end(&mut y)?;
+        if x != y || x.is_empty() {
+            return Ok(x == y);
+        }
+    }
 }
 
 /// The two side files of one piece of work; what a stop left of them goes first.
@@ -259,7 +314,7 @@ impl Store {
     }
     pub(crate) fn copy_at(&self, now: i64) -> Result<Option<i64>, String> {
         let _one = self.copying.lock().unwrap_or_else(|e| e.into_inner());
-        if !due(&copies(&self.path)?, now) {
+        if !due(&of_store(copies(&self.path)?, Some(self.id())), now) {
             return Ok(None);
         }
         let folder = folder(&self.path);
@@ -273,16 +328,18 @@ impl Store {
         if work.unpack(&work.packed)? != (self.id().into(), head) {
             return Err("the packed copy is not the database".into());
         }
-        keep(&self.path, &work.packed, now)?;
+        keep(&self.path, &work.packed, now, self.id())?;
         Ok(Some(head))
     }
 }
 
 /// The newest copy that can really be put back, to show its date when the database cannot be opened. It changes nothing in the
 /// database. An error also when a running core has the database, and when space is missing: an older copy is no answer to that.
-pub fn newest_good(db: &Path) -> Result<Option<StoreCopy>, String> {
+///
+/// Only among the copies of `store`. None: that id cannot be read, so the store of the newest copy counts.
+pub fn newest_good(db: &Path, store: Option<&str>) -> Result<Option<StoreCopy>, String> {
     let db = schema::real(db)?;
-    let all = copies(&db)?;
+    let all = of_store(copies(&db)?, store);
     if all.is_empty() {
         return Ok(None);
     }
@@ -425,13 +482,15 @@ pub struct Arriving {
 impl Arriving {
     /// `db` only gives the name of the folder: no database stands there.
     pub(crate) fn begin(db: &Path, told: Told) -> Result<Self, String> {
+        plain_id(&told.store)?;
         let db = schema::real(db)?;
         let folder = folder(&db);
         own_folder(&folder)?;
-        let need = told.bytes.saturating_add(LEAVE);
-        room(&folder, "for a copy of another Mac", need)?;
+        // What a stop left of the last one goes first: it holds the space that this one needs.
         let packed = folder.join("arriving.gz");
         let _ = fs::remove_file(&packed);
+        let need = told.bytes.saturating_add(LEAVE);
+        room(&folder, "for a copy of another Mac", need)?;
         let file = new_file(&packed).map_err(said("the copy cannot be written"))?;
         let left = told.bytes;
         Ok(Self {
@@ -462,7 +521,7 @@ impl Arriving {
         if work.unpack(&self.packed)? != (self.told.store.clone(), self.told.head) {
             return Err("the copy is not the one that was announced".into());
         }
-        keep(&self.db, &self.packed, self.told.at)
+        keep(&self.db, &self.packed, self.told.at, &self.told.store)
     }
 }
 impl Drop for Arriving {

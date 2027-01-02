@@ -285,7 +285,7 @@ they do not help when the disk is lost. They hold the same words as the database
 ### `nunchiro store restore --file <copy>` <!-- pending: help -->
 The same from a file, for example a copy that another Mac kept: `nunchiro.db.from/<machine id>/nunchiro.db.copies/` in the home
 of that Mac. It also makes a new home, but refuses a home that holds tasks in its old files. The file is checked before anything changes and stays as it is. The paths of the
-projects are those of the Mac that made the copy. Nothing sends such copies yet.
+projects are those of the Mac that made the copy. A Mac keeps copies only of a Mac that is linked there with the right to write. Nothing sends such copies yet.
 
 ### `nunchiro import <file>`
 Writes an export into a fresh home (`NUNCHIRO_HOME` set to a new folder): it refuses a home that already holds any of the

@@ -38,6 +38,14 @@ fn the_move_is_locked_until_everything_uses_the_database() {
             "{said}"
         );
     }
+    for args in [
+        &["restore", "1"][..],
+        &["prepare"],
+        &["restore", "--file", "copy"],
+    ] {
+        let said = said(home, &[&["--machine", "other", "store"], args].concat());
+        assert!(said.contains("the task database is local"), "{said}");
+    }
     assert!(files(home) == before, "a refused move changed the home");
 
     let state = r#"{"v":1,"store":"a","schema":1,"head":0,"moved_at":1}"#;

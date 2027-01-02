@@ -293,8 +293,8 @@ pub fn read_with_bin(
         .and_then(|c| c.get(home).and_then(|e| e.limits.clone()))
 }
 
-/// The last snapshot of `home`, from memory or disk, at any age. Never starts `agy`: the status bar reads on a timer,
-/// and a snapshot says when it was made.
+/// The last snapshot of `home`, from memory or disk, at any age. This read never starts `agy`.
+/// The status bar can ask separately for a refresh based on the snapshot's time.
 pub fn cached(home: &Path) -> Option<AgyLimits> {
     let kept = CACHE
         .lock()

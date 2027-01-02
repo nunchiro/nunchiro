@@ -144,7 +144,7 @@ function useDecisionLine({ line, session, head, folded, onAnswer, onDetails, t =
   // Under the header there is no session row naming who asks: the line names it (a board item, its source).
   // N25 (look 1117 v3): a manual board card's source is no word for a user ("board"): its line is its own question.
   // A merge card's line keeps its board card but is the lead's ask: the lead names it (look v15 B).
-  const who = session ? whoOf(session) : first.board ? (first.board.source_name ?? '') : t('decisions.someSession');
+  const who = first.peer?.machine ?? (session ? whoOf(session) : first.board ? (first.board.source_name ?? '') : t('decisions.someSession'));
   // HIDEROWS r6: the small red Caution text label, the only red on a risky row (needs 92: the row stays orange). Under a
   // project head it sits before the name, outside the question, which the name squeezes first; on a session's own line
   // it leads the question.
@@ -161,6 +161,8 @@ function useDecisionLine({ line, session, head, folded, onAnswer, onDetails, t =
         data-hint-skip // ticket 389: its session row has the label; the hover buttons are hidden until then
         data-line={line.key}
         data-item={first.id}
+        data-peer-decision={first.peer?.machine}
+        data-offline={first.peer?.offline || undefined}
         data-risky={risky || undefined}
         style={done && held.current ? { minHeight: held.current } : undefined}
         tabIndex={head ? 0 : undefined}
@@ -173,7 +175,7 @@ function useDecisionLine({ line, session, head, folded, onAnswer, onDetails, t =
         {head && caution}
         {head && who && <span className="who">{who}</span>}
         {head && count > 1 && <span className="two">{count}</span>}
-        <span className="qt" title={plain(first.text)}>
+        <span className="qt" title={first.peer ? t('decisions.answerOn', { machine: first.peer.machine }) : plain(first.text)}>
           {/* hiderows-r6 puts the chip inside the question's own span: beside it the chip and the button left the
               question 17 px of a 249 px sidebar and cut it to "npm…" (needs 130, gap 4). */}
           {!head && caution}

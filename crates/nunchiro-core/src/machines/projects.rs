@@ -5,10 +5,100 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 static REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// Only the three lists from the same owner List reply that supplies the session rows.
+pub const PEER_LIMIT: usize = 8 * 1024 * 1024;
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PeerDecisions {
+    pub asks: Vec<crate::queue::view::AskView>,
+    pub owner_decisions: Vec<crate::queue::Decision>,
+    pub board_decisions: Vec<crate::board::Decision>,
+}
+
+// A single field, including nested owner data, must fit the window's display budget.
+fn bounded_text(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(s) => {
+            s.len() <= 16 * 1024
+                && !s
+                    .chars()
+                    .any(|c| c.is_control() || super::meta::is_hidden_unicode(c))
+        }
+        serde_json::Value::Array(values) => values.iter().all(bounded_text),
+        serde_json::Value::Object(fields) => fields.values().all(bounded_text),
+        _ => true,
+    }
+}
+
+impl PeerDecisions {
+    pub(super) fn read(mut value: serde_json::Value) -> Option<Self> {
+        let mut total = 0;
+        for name in ["asks", "owner_decisions", "board_decisions"] {
+            let items = value.get_mut(name)?.as_array_mut()?;
+            total += items.len();
+            items.retain(bounded_text);
+        }
+        if total > 4096 {
+            return None;
+        }
+        let mut lists: Self = serde_json::from_value(value).ok()?;
+        let valid = |id: &str| !id.is_empty() && id.len() <= 1024;
+        lists.owner_decisions.retain(|d| {
+            valid(&d.id)
+                && d.kind == crate::queue::Kind::Owner
+                && d.owner.as_ref().is_some_and(|ask| {
+                    ask.known_in_v010() && !crate::queue::receipt::is_receipt_ask(ask)
+                })
+        });
+        lists.asks.retain(|a| {
+            valid(&a.id)
+                && a.v == 1
+                && !matches!(
+                    a.shape,
+                    crate::queue::view::Shape::Unknown | crate::queue::view::Shape::Receipt
+                )
+                && (crate::queue::view::PHONE_TIERS
+                    .iter()
+                    .any(|(key, _)| *key == a.kind)
+                    || matches!(a.kind.as_str(), "permission" | "question" | "dialog"))
+        });
+        lists.board_decisions.retain(|b| {
+            valid(&b.id)
+                && valid(&b.identity)
+                && matches!(b.source.as_str(), "manual" | "integration" | "item")
+        });
+        Some(lists)
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct WindowDecisions {
+    pub machine: String,
+    pub offline: bool,
+    pub lists: Arc<PeerDecisions>,
+}
+
+pub(crate) fn decisions(state: &super::State) -> Vec<WindowDecisions> {
+    state
+        .decisions
+        .iter()
+        .map(|(machine, lists)| WindowDecisions {
+            machine: machine.clone(),
+            offline: state
+                .channels
+                .get(machine)
+                .is_none_or(|c| c.state != super::ChannelState::Up),
+            lists: lists.clone(),
+        })
+        .collect()
+}
 
 pub(crate) fn changed() {
     REVISION.fetch_add(1, Ordering::Release);

@@ -105,7 +105,7 @@ export function IconBar(p: Props) {
   const dragged = useRef<string | null>(null);
   const nav = useRef<HTMLElement>(null);
   /** V2.5-60 (ticket 219 B13): the cards that need the owner, on the Board icon; none at zero. */
-  const { n: needs, narrowed } = useNeedsYou();
+  const { cards, narrowed } = useNeedsYou();
   const [cap, setCap] = useState(SLOTS);
   const [more, setMore] = useState(false);
   const [peek, setPeek] = useState(false);
@@ -175,7 +175,7 @@ export function IconBar(p: Props) {
   const item = (w: string) => {
     const i = p.info(w);
     const base = i.name ?? WIDGET_LABEL(w);
-    const n = w === 'board' ? needs : (i.count ?? 0);
+    const n = (i.count ?? 0) + (w === 'board' ? cards.length : 0);
     // The count is the whole board's; when the Board's chips or search show fewer, the label says which number this is.
     const count = !n ? '' : w === 'board' ? p.t(n === 1 ? 'board.rail.needsYou.one' : 'board.rail.needsYou.other', { n }) : (i.countSay ?? '');
     const say = n && narrowed && w === 'board' ? `${count} (${p.t('board.railChips.scope')})` : count;

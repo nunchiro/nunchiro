@@ -1,7 +1,7 @@
 //! The compressed copies beside the database: when one is made, which ones stay, and the way back from one.
 //!
 //! They stand in `<database>.copies` as `<number>-<unix milliseconds>.db.gz`. The number gives the order: a clock can go back.
-use crate::{Store, check_copy, home::step, restore, schema};
+use crate::{Store, check_copy, home::step, schema};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use std::{
     collections::BTreeSet,
@@ -57,11 +57,6 @@ fn old_file(path: &Path) -> io::Result<File> {
 }
 fn sync_folder(path: &Path) -> io::Result<()> {
     File::open(path.parent().unwrap_or(Path::new("."))).and_then(|f| f.sync_all())
-}
-/// The file and what the engine puts beside it.
-fn remove(path: &Path) {
-    schema::remove(path);
-    let _ = fs::remove_file(schema::beside(path, ".lock"));
 }
 
 fn now() -> i64 {
@@ -166,7 +161,7 @@ impl Work {
         work
     }
     fn clean(&self) {
-        remove(&self.db);
+        schema::remove(&self.db);
         let _ = fs::remove_file(&self.packed);
     }
     fn pack(&self) -> io::Result<()> {
@@ -175,15 +170,15 @@ impl Work {
         io::copy(&mut old_file(&self.db)?, &mut new)?;
         new.finish()?.sync_all()
     }
-    /// `times`: how often its size is needed in all. The packed file is read once to its end first: the checksum there finds
+    /// The packed file is read once to its end first: the checksum there finds
     /// damage, and every later error is one of this Mac and not of the copy.
-    fn unpack(&self, from: &Path, times: u64) -> Result<(String, i64), Bad> {
-        remove(&self.db);
+    fn unpack(&self, from: &Path) -> Result<(String, i64), Bad> {
+        schema::remove(&self.db);
         let stop = |what| move |e| Bad::Stop(said(what)(e));
         let open = || old_file(from).map_err(stop("the copy cannot be opened"));
         let size = io::copy(&mut GzDecoder::new(open()?), &mut io::sink());
         let size = size.map_err(|_| Bad::Damaged)?;
-        room(&self.folder, "for the copy", size * times + (1 << 20)).map_err(Bad::Stop)?;
+        room(&self.folder, "for the copy", size + (1 << 20)).map_err(Bad::Stop)?;
         let mut new = new_file(&self.db).map_err(stop("the copy cannot be unpacked"))?;
         let done = io::copy(&mut GzDecoder::new(open()?), &mut new);
         done.map_err(stop("the copy cannot be unpacked"))?;
@@ -235,7 +230,7 @@ impl Store {
         room(&folder, "for a copy of the task database", size * 2)?;
         let head = self.copy(&work.db)?;
         work.pack().map_err(said("the copy cannot be packed"))?;
-        if work.unpack(&work.packed, 1)? != (self.id().into(), head) {
+        if work.unpack(&work.packed)? != (self.id().into(), head) {
             return Err("the packed copy is not the database".into());
         }
         let number = all.first().map_or(1, |c| c.number + 1);
@@ -264,7 +259,7 @@ pub fn newest_good(db: &Path) -> Result<Option<StoreCopy>, String> {
     replaceable(&db)?;
     let work = Work::at(&folder(&db));
     for copy in all {
-        match work.unpack(&copy.path, 2) {
+        match work.unpack(&copy.path) {
             Ok(_) => return Ok(Some(copy)),
             Err(Bad::Damaged) => {}
             Err(stop) => return Err(stop.into()),
@@ -292,21 +287,17 @@ pub fn put_back(db: &Path, number: u64, id: &str) -> Result<PutBack, String> {
     let copy = copies(&db)?.into_iter().find(|c| c.number == number);
     let copy = copy.ok_or("this copy is not there any more")?;
     let work = Work::at(&folder(&db));
-    work.unpack(&copy.path, 2)?;
-    let new = folder(&db).join("restored.db");
-    remove(&new);
-    let head = restore(&work.db, &new, id)?;
-    let _ = fs::remove_file(schema::beside(&new, ".lock"));
+    work.unpack(&copy.path)?;
+    let head = schema::renew(&work.db, id)?;
     let moved = || {
         let kept = aside(&db)?;
-        fs::rename(&new, &db)?;
+        fs::rename(&work.db, &db)?;
         sync_folder(&db)?;
         // One that stays is no fault: it counts only while there is no database.
         let _ = fs::remove_file(folder(&db).join(MOVING));
         Ok(kept)
     };
-    let kept = moved().map_err(said("the restored database did not get its name"));
-    let kept = kept.inspect_err(|_| remove(&new))?;
+    let kept = moved().map_err(said("the restored database did not get its name"))?;
     let at = copy.at;
     Ok(PutBack { at, head, kept })
 }

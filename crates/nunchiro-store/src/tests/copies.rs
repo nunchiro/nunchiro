@@ -335,7 +335,7 @@ fn without_space_no_copy_is_called_bad_and_no_older_one_is_offered() {
         put_back(&path, 2, "store-2").map(drop).unwrap_err(),
     ] {
         assert!(
-            said.starts_with("not enough space for the copy: it needs 9 MB"),
+            said.starts_with("not enough space for the copy: it needs 5 MB"),
             "{said}"
         );
     }

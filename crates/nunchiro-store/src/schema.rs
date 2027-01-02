@@ -174,33 +174,34 @@ pub fn check_copy(copy: &Path) -> Result<(String, i64), String> {
     let (id, state) = State::checked(&db)?;
     Ok((id, state.n))
 }
-/// A new store from a copy, at a free path. It gets a new id, because numbers after the copy were given already, and
-/// everything to send is held, because it may have been sent. An error leaves no store.
+/// A new store from a copy, at a free path. An error leaves no store.
 pub fn restore(copy: &Path, to: &Path, new: &str) -> Result<i64, String> {
-    crate::save::short("the store id", new, 64)?;
-    let (old, head) = check_copy(copy)?;
-    if old == new {
-        return Err("a restored store needs a new id".into());
-    }
     let to = real(to)?;
     let _owner = own(&to)?;
     let mut file = free(&to)?;
-    let done = File::open(copy)
-        .and_then(|mut from| std::io::copy(&mut from, &mut file))
-        .map_err(io)
-        .and_then(|_| {
-            let db = connect(&to, false)?;
-            let sql = |e| plain("the copy cannot be restored", &e);
-            db.execute("UPDATE meta SET value = ?1 WHERE key = 'store'", [new])
-                .map_err(sql)?;
-            db.execute("UPDATE to_send SET state = 'held'", [])
-                .map_err(sql)?;
-            emptied(&db)?;
-            empty_at_close(&db, true).map_err(sql)?;
-            db.close().map_err(|(_, e)| sql(e))?;
-            synced(&to)
-        });
-    done.inspect_err(|_| remove(&to)).map(|()| head)
+    let done = File::open(copy).and_then(|mut from| std::io::copy(&mut from, &mut file));
+    let done = done.map_err(io).and_then(|_| renew(&to, new));
+    done.inspect_err(|_| remove(&to))
+}
+/// Makes a new store of this file, which nobody else has open. It gets a new id, because numbers after the copy were given
+/// already, and everything to send is held, because it may have been sent. Afterwards all of it is in the file, on the disk.
+pub(crate) fn renew(path: &Path, new: &str) -> Result<i64, String> {
+    crate::save::short("the store id", new, 64)?;
+    let (old, head) = check_copy(path)?;
+    if old == new {
+        return Err("a restored store needs a new id".into());
+    }
+    let db = connect(path, false)?;
+    let sql = |e| plain("the copy cannot be restored", &e);
+    db.execute("UPDATE meta SET value = ?1 WHERE key = 'store'", [new])
+        .map_err(sql)?;
+    db.execute("UPDATE to_send SET state = 'held'", [])
+        .map_err(sql)?;
+    emptied(&db)?;
+    empty_at_close(&db, true).map_err(sql)?;
+    db.close().map_err(|(_, e)| sql(e))?;
+    synced(path)?;
+    Ok(head)
 }
 
 /// Is this a store, by the header of the main file? SQLite itself can change a file that it only opens. The log can hold a

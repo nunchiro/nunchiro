@@ -1,0 +1,3 @@
+{
+  "it does not hold what the move wrote": "internal: Before::back in sessions/locate.rs only writes it to the core log when a file was not put back; no request returns it"
+}

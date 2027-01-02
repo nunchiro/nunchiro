@@ -1581,7 +1581,7 @@ impl Sessions {
         if let Some(begins) = words.begins {
             acp.goes_on_at(begins);
         }
-        acp.starts_named(start.permission_mode);
+        acp.starts_in(words.ran_mode.as_deref());
         let id = launch.id.clone();
         match prior.first() {
             Some(old) => self.queue.prepare_resume(old, &id)?,

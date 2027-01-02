@@ -1046,8 +1046,9 @@ impl super::Acp {
         self.modes.resume_answers_blocked =
             crate::caps::rank(cap) < crate::caps::rank(PermissionChoice::Auto);
     }
-    /// The mode that the user named for this start, after `goes_on_at`.
-    pub(crate) fn starts_named(&mut self, mode: Option<CanonicalMode>) {
+    /// The mode of this start, named or stored in the settings; None: the agent's own. After `goes_on_at`.
+    pub(crate) fn starts_in(&mut self, mode: Option<&str>) {
+        let mode = mode.and_then(|m| crate::caps::canonical::from_native(AgentKind::Acp, m));
         self.modes.resume_answers_blocked |=
             mode.is_some_and(|mode| mode_rank(mode) < mode_rank(CanonicalMode::Auto));
     }
@@ -1701,6 +1702,7 @@ impl super::Acp {
         if core_auto {
             self.modes.clear_error();
             self.modes.resume_answers_blocked = false;
+            self.modes.asked_again = false; // the start can have used the one try
             // An unknown native mode stays usable. A later known higher report still counts.
             self.allowed = self.modes.now().map(|_| canonical);
             self.modes.pending_setting = self.allowed.is_none().then_some(canonical);

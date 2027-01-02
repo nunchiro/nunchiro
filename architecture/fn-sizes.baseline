@@ -17,7 +17,7 @@
 239 crates/nunchiro-core/src/server/listen.rs::serve_locked
 242 crates/nunchiro-core/src/sessions/observe.rs::Sessions::observe
 216 crates/nunchiro-core/src/queue/mod.rs::Queue::apply
-200 app/src-tauri/src/main.rs::main
+194 app/src-tauri/src/main.rs::main
 168 crates/nunchiro-core/src/sessions/refresh.rs::Sessions::refresh_unsaved
 172 crates/nunchiro/src/agent.rs::verb
 211 crates/nunchiro-core/src/queue/mod.rs::Queue::upsert

@@ -169,23 +169,7 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
         masked += n;
         files.insert(rel, text);
     }
-    let mut names: Vec<String> = fs::read_dir(home)
-        .map_err(|e| format!("{}: {e}", home.display()))?
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !FILES.contains(&n.as_str()) && !DIRS.contains(&n.as_str()))
-        .collect();
-    names.sort();
-    for name in names {
-        let why = KEPT
-            .iter()
-            .find(|(k, _)| *k == name)
-            .map_or("runtime state, caches or logs", |(_, w)| w);
-        left.push(Left {
-            path: name,
-            why: why.into(),
-        });
-    }
+    left.extend(not_carried(home)?);
     let skills = own_skills(home);
     let own = match home.join(OWN_SKILLS).display() {
         _ if skills.is_empty() => String::new(),
@@ -222,6 +206,26 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
         "wrote {}: {count} files, {masked} secret-looking words masked; left out (named in the file): {omissions}{own}tokens, accounts, keys and runtime state",
         to.display()
     ))
+}
+
+/// Everything else of the home, each with why it stays.
+fn not_carried(home: &Path) -> Result<Vec<Left>, String> {
+    let mut names: Vec<String> = fs::read_dir(home)
+        .map_err(|e| format!("{}: {e}", home.display()))?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !FILES.contains(&n.as_str()) && !DIRS.contains(&n.as_str()))
+        .collect();
+    names.sort();
+    let why = |name: &str| {
+        let kept = KEPT.iter().find(|(k, _)| *k == name);
+        kept.map_or("runtime state, caches or logs", |(_, w)| w)
+    };
+    let left = names.into_iter().map(|path| Left {
+        why: why(&path).into(),
+        path,
+    });
+    Ok(left.collect())
 }
 
 /// What a home with the task database keeps there. Its old files stay on the disk as they were at the move.

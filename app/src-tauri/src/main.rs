@@ -1739,6 +1739,19 @@ fn preflight_home() {
     }
 }
 
+/// A click on a notification opens the session that it names.
+fn watch_notification_taps(app: &tauri::AppHandle) -> tauri_plugin_notification::Result<()> {
+    let clicks = app.clone();
+    app.notification().on_action(move |performed| {
+        if performed.action_id() == "tap" {
+            let session = performed
+                .notification()
+                .and_then(|n| n.extra().get("session")?.as_str());
+            on_click(&clicks, session);
+        }
+    })
+}
+
 fn main() {
     let login = std::env::args().any(|a| a == "--login");
     #[allow(unused_mut)]
@@ -1897,15 +1910,7 @@ fn main() {
             app.manage(artifacts::Engine::default());
             app.manage(Arc::new(artifacts::Libs::new(core_call))); // v2-10c: resolve and store entries via the core
             let handle = app.handle();
-            let clicks = handle.clone();
-            app.notification().on_action(move |performed| {
-                if performed.action_id() == "tap" {
-                    let session = performed
-                        .notification()
-                        .and_then(|n| n.extra().get("session")?.as_str());
-                    on_click(&clicks, session);
-                }
-            })?;
+            watch_notification_taps(handle)?;
             handle.set_menu(menus(handle)?)?;
             tray(handle)?;
             handle.on_menu_event(|app, event| handle_menu_event(app, event.id().as_ref()));

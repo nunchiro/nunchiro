@@ -11073,10 +11073,22 @@
       "type": "object"
     },
     "OwnSeat": {
-      "description": "What `agent start` names for the seat that the core chooses an agent for. The choice depends on none of it.",
+      "description": "What `agent start` asks for the seat that the core chooses an agent for.",
       "properties": {
         "name": {
           "type": "string"
+        },
+        "project": {
+          "description": "The folder that the caller names: the project of the task, or one of the task's worktrees.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "read_only": {
+          "default": false,
+          "description": "The seat may not write. A role that writes is then refused.",
+          "type": "boolean"
         },
         "worktree": {
           "default": false,

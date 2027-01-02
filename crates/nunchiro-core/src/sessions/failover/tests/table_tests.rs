@@ -595,6 +595,7 @@ fn own_worktree_start_is_reserved_beside_a_working_writer() {
     let own = |name: &str| OwnSeat {
         name: name.into(),
         worktree: true,
+        ..OwnSeat::default()
     };
     let take = |reply: &Reply, name: &str| {
         let Reply::Staff {

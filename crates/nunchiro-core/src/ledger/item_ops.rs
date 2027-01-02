@@ -20,7 +20,7 @@ pub(crate) const ITEM_OPS: &[&str] = &[
     "review", "prove", "policy", "work", "note",
 ];
 
-/// What `agent start` names for the seat that the core chooses an agent for. The choice depends on none of it.
+/// What `agent start` asks for the seat that the core chooses an agent for.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct OwnSeat {
@@ -28,6 +28,12 @@ pub struct OwnSeat {
     /// The start makes a new worktree for the seat.
     #[serde(default)]
     pub worktree: bool,
+    /// The seat may not write. A role that writes is then refused.
+    #[serde(default)]
+    pub read_only: bool,
+    /// The folder that the caller names: the project of the task, or one of the task's worktrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<PathBuf>,
 }
 
 /// Additive M2 parameters carried on `Request::Task.item` (§3.7).

@@ -718,6 +718,65 @@ fn antigravity_starts_security_only_on_a_model_that_it_listed() {
     assert_eq!(session.model.as_deref(), Some("gemini-4-neon"));
 }
 
+/// `agent start`: a seat that the core cannot give as asked is refused before a place is reserved.
+#[test]
+fn own_seat_is_what_the_caller_asked_or_nothing() {
+    use crate::ledger::{OwnSeat, StaffFor, staff_plan};
+    let mut h = home("table-own-seat", &[Agent::Claude]);
+    let [fix, second, other] = ["fix", "second", "other"].map(|name| h.dir.join(name));
+    for dir in [&fix, &second, &other] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let (config, ..) = accounts::folder_by_label(&h.dir, Agent::Claude, "plan").unwrap();
+    let trusted =
+        json!({"projects": {(h.dir.display().to_string()): {"hasTrustDialogAccepted": true}}});
+    std::fs::write(config.join(".claude.json"), trusted.to_string()).unwrap();
+    let place = h.task.place.clone();
+    for (role, worktrees, project, wants) in [
+        // The Builder writes, so it is no answer to `--read-only`.
+        ("Builder", &[] as &[&PathBuf], &place, Err("only reads")),
+        ("Scout", &[], &place, Ok(None)),
+        // The caller names the worktree of the task, which lies outside the project.
+        ("Scout", &[&fix], &fix, Ok(Some(&fix))),
+        ("Scout", &[&fix], &place, Ok(Some(&fix))),
+        ("Scout", &[&fix, &second], &second, Ok(Some(&second))),
+        ("Scout", &[&fix], &other, Err("belongs to")),
+    ] {
+        h.free();
+        h.task.worktrees = worktrees.iter().map(|dir| dir.to_path_buf()).collect();
+        let own = OwnSeat {
+            name: "w".into(),
+            read_only: true,
+            project: Some(project.clone()),
+            ..OwnSeat::default()
+        };
+        let (purpose, account) = (StaffFor::Own(None, "", &own), Some("plan".into()));
+        let (core, dir, task) = (&h.core, &h.dir, &h.task);
+        let got = staff_plan(
+            core, dir, task, role, None, None, None, account, None, purpose,
+        );
+        let held = core.lock().unwrap().worker_slots.pending.len();
+        let case = format!("{role} {worktrees:?} {project:?}: {got:?}");
+        match (&got, wants) {
+            (
+                Ok(Reply::Staff {
+                    folder, session, ..
+                }),
+                Ok(wanted),
+            ) => {
+                assert_eq!(folder.as_ref(), wanted, "{case}");
+                assert_eq!(session.account.as_deref(), Some("plan"), "{case}");
+                assert_eq!(held, 1, "{case}");
+            }
+            (Err(why), Err(wanted)) => {
+                assert!(why.contains(wanted), "{case}");
+                assert_eq!(held, 0, "{case}");
+            }
+            _ => panic!("{case}"),
+        }
+    }
+}
+
 #[test]
 fn project_pin_is_in_the_preview_while_the_table_is_off() {
     let h = home("table-off-pin", &[Agent::Claude, Agent::Codex]);

@@ -1319,6 +1319,15 @@ fn apply_preset(
         .into_iter()
         .find(|r| r.name.eq_ignore_ascii_case(name.trim()))
         .ok_or_else(|| format!("unknown preset {name}"))?;
+    add_role(role, m2, args, core_chooses)
+}
+
+fn add_role(
+    role: nunchiro_core::roles::Role,
+    m2: &mut StartM2,
+    args: &mut Vec<String>,
+    core_chooses: bool,
+) -> Result<(String, usize), String> {
     if core_chooses && role.writes && m2.read_only {
         return Err(choice::refused("--read-only"));
     }
@@ -1450,11 +1459,12 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
         "--label".into(),
         name.into(),
     ];
+    args.extend(choice::named_agent(table_on, &m2).into_iter().flatten());
     for skill in &m2.skills {
         args.extend(["--skill".into(), skill.clone()]);
     }
     args.extend(m2.tail.iter().cloned());
-    let preset = m2.preset.clone();
+    let preset = (m2.preset.clone()).or_else(|| core_chooses.then(|| choice::role(&m2)));
     let role = preset.map(|preset| apply_preset(home, &preset, &mut m2, &mut args, core_chooses));
     let role = role.transpose()?;
     let receipt = start_receipt(&mut args)?;
@@ -1472,7 +1482,7 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     let (mut advice, mut level) = (None, None);
     let reply = match &item_id {
         Some(item) if core_chooses => {
-            let (reply, chosen) = choice::start(home, item, &mut m2, req, &receipt)?;
+            let (reply, chosen) = choice::start(home, item, &m2, req, &receipt)?;
             level = chosen;
             reply
         }

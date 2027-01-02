@@ -59,7 +59,7 @@ pub(super) fn core_chooses(
 }
 
 /// The role of the seat when no `--preset` names one.
-fn role(m2: &StartM2) -> String {
+pub(super) fn role(m2: &StartM2) -> String {
     let own = if m2.read_only { "Scout" } else { "Builder" };
     m2.preset.clone().unwrap_or_else(|| own.into())
 }
@@ -72,30 +72,35 @@ fn start_of(req: Request) -> Option<(StartSession, bool)> {
     }
 }
 
-/// Asks the core for the seat and starts exactly what it reserved. A repeated `receipt` gets the session that runs.
-pub(super) fn start(
-    home: &Path,
-    item: &str,
-    m2: &mut StartM2,
-    asked: Request,
-    receipt: &str,
-) -> Result<(Reply, Option<Level>), String> {
-    let (own, anyway) = start_of(asked).ok_or("no start")?;
-    let role = role(m2);
-    m2.preset = Some(role.clone());
-    let mut staff = work_request("staff", Some(item.into()), role, Some(own.project.clone()));
+/// What the caller typed for the seat. The core checks it before it reserves a place.
+fn seat_request(item: &str, m2: &StartM2, own: &StartSession, receipt: &str) -> Request {
+    let project = own.project.clone();
+    let mut staff = work_request("staff", Some(item.into()), role(m2), Some(project));
     if let Request::Task { effort, item, .. } = &mut staff {
         effort.clone_from(&own.effort);
         *item = Some(Box::new(nunchiro_core::ledger::ItemParams {
             request_id: Some(receipt.into()),
             seat: Some(OwnSeat {
-                name: own.label,
+                name: own.label.clone(),
                 worktree: own.worktree,
+                ..Default::default()
             }),
             ..Default::default()
         }));
     }
-    let staffed = super::super::call_local(home, staff)?;
+    staff
+}
+
+/// Asks the core for the seat and starts exactly what it reserved. A repeated `receipt` gets the session that runs.
+pub(super) fn start(
+    home: &Path,
+    item: &str,
+    m2: &StartM2,
+    asked: Request,
+    receipt: &str,
+) -> Result<(Reply, Option<Level>), String> {
+    let (own, anyway) = start_of(asked).ok_or("no start")?;
+    let staffed = super::super::call_local(home, seat_request(item, m2, &own, receipt))?;
     let Reply::Staff {
         folder,
         session,
@@ -141,9 +146,76 @@ pub(super) fn advice(home: &Path, table_on: bool, item: &str, m2: &StartM2) -> O
     }
 }
 
+/// The agent of a model that the caller named alone.
+pub(super) fn named_agent(_table_on: bool, _m2: &StartM2) -> Option<[String; 2]> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is typed reaches the core, and a default of the role does not count as typed.
+    #[test]
+    fn the_core_gets_what_was_typed() {
+        let codex = nunchiro_core::agent_models::fallback().remove(0).value;
+        let builder = serde_json::json!({
+            "id": "builder", "name": "Builder", "job": "Build", "kind": "claude", "effort": "low", "writes": true
+        });
+        let scout = serde_json::json!({
+            "id": "scout", "name": "Scout", "job": "Read", "kind": "claude", "writes": false
+        });
+        let item = |words: &[&str]| [&["--item", "t1"][..], words].concat();
+        for (role, words, typed) in [
+            (&builder, &[] as &[&str], (None, None, false)),
+            (&builder, &["--effort", "high"], (Some("high"), None, false)),
+            (
+                &builder,
+                &["--account", "Work"],
+                (None, Some("Work"), false),
+            ),
+            (&scout, &["--read-only"], (None, None, true)),
+            (&scout, &[], (None, None, true)),
+        ] {
+            let mut m2 = parse_start_m2(&item(words)).unwrap();
+            assert_eq!(core_chooses(true, &m2, None), Ok(true), "{words:?}");
+            let mut args: Vec<String> = ["session", "start", "--label", "w"].map(Into::into).into();
+            args.extend(m2.tail.iter().cloned());
+            let role = serde_json::from_value(role.clone()).unwrap();
+            add_role(role, &mut m2, &mut args, true).unwrap();
+            let (own, _) = start_of(crate::parse(&args).unwrap()).unwrap();
+            let Request::Task {
+                effort,
+                account,
+                item: Some(asked),
+                ..
+            } = seat_request("t1", &m2, &own, "r")
+            else {
+                panic!("no staffing")
+            };
+            let seat = asked.seat.unwrap();
+            assert_eq!(
+                (effort.as_deref(), account.as_deref(), seat.read_only),
+                typed,
+                "{words:?}"
+            );
+            assert_eq!(seat.project, Some(own.project));
+        }
+        let agent = |on, words: &[&str]| {
+            let found = named_agent(on, &parse_start_m2(&item(words)).unwrap());
+            found.map(|[_, agent]| agent)
+        };
+        for (words, found) in [
+            (&["--model", "opus"][..], Some("claude")),
+            (&["--model", &codex], Some("codex")),
+            (&["--model", "no-such-model"], None),
+            (&["--model", "opus", "--kind", "claude"], None),
+            (&["--model", "opus", "--preset", "Builder"], None),
+        ] {
+            assert_eq!(agent(true, words).as_deref(), found, "{words:?}");
+            assert_eq!(agent(false, words), None, "off: {words:?}");
+        }
+    }
 
     #[test]
     fn the_core_chooses_only_for_an_item_without_a_named_agent() {

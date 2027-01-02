@@ -1175,7 +1175,7 @@ fn a_turnover_without_the_row_of_the_old_session_starts_nothing() {
     let s = ClaudeSeats::new();
     let start = crate::api::StartSession::empty(AgentKind::Claude, s.proj.clone());
     let (gone, tab) = ("gone", crate::sessions::Admission::Tab);
-    let said = crate::http::start_like_window(&s.reg, &s.home, &start, None, gone, tab);
+    let said = crate::http::start_like_window(&s.reg, &s.home, &start, gone, tab);
     assert!(said.is_err(), "it started");
     let list = crate::api::Request::Session(crate::api::SessionReq::List);
     let list = s.reg.lock().unwrap().handle(list).unwrap();

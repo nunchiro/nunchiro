@@ -270,14 +270,6 @@ impl Launch {
         self.runtime.pressed = pressed;
         self
     }
-    /// A start that replaces a session (a coordinator's turnover) in the permission mode that session ran with; `None`
-    /// keeps the launch's own.
-    pub(crate) fn with_ran_mode(mut self, ran_mode: Option<String>) -> Self {
-        if ran_mode.is_some() {
-            self.ran_mode = ran_mode;
-        }
-        self
-    }
     /// Ticket 1008 round 2: a start from the owner's own terminal (the socket without a session token; an agent or remote
     /// caller never has this). A shell's environment depends on it, and so do `ask_codex` and an ACP start's model and
     /// effort (`handoff_acp.rs` `spawn_acp`): keep it owner-only.
@@ -1312,7 +1304,7 @@ impl Launch {
             && self.machine.is_none()
             && self.start.permission_mode.is_some()
             && self.start.resume.is_none()
-            && words.all(|word| word.starts_with("--nunchiro-"))
+            && (self.limit.starts_lead || words.all(|word| word.starts_with("--nunchiro-")))
     }
     /// The permission of an owner's start (ticket 362), or of a start another Mac's owner sent (`machine_start`): the
     /// stored choice at Full access, else capped by the machine's access (`agent_permission::capped_args`). Approved

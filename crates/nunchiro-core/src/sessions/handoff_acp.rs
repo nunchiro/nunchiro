@@ -1542,7 +1542,7 @@ impl Sessions {
         // A fixed skip flag cannot be revoked live.
         if links.0.is_none()
             && !launch.no_mcp
-            && launch.teammate.is_none()
+            && (launch.teammate.is_none() || start.permission_mode.is_some())
             && !launch.is_acp_side_chat()
             && let Some(id) = words.ran_mode.as_deref()
             && let Some(mode) = crate::caps::canonical::from_native(AgentKind::Acp, id)
@@ -1577,6 +1577,7 @@ impl Sessions {
             acp.enforce_strict_mode_ceiling(ceiling);
         }
         acp.hold_to_lead(cap);
+        acp.named_by_user(start.permission_mode.is_some());
         acp.resumed_from(words.previous);
         if let Some(begins) = words.begins {
             acp.goes_on_at(begins);

@@ -101,11 +101,6 @@ impl Tree {
             )
         })
     }
-    /// `wrong` for New Lead. It takes over the typed words of the session before it. A typed word above the limit is taken
-    /// out and gets no other in its place, so the configuration of Claude decides: Ask here, which is not above the limit.
-    fn wrong_lead(&self, new: Result<Session, String>, most: PermissionChoice) -> Option<String> {
-        self.wrong(new.clone(), most).and(self.wrong(new, Ask))
-    }
     pub(super) fn moves(&self, id: &str) -> Result<Session, String> {
         assert_eq!(self.core().entries[id].meta.account, None);
         let moved = failover::serve(&self.core, None, id, Some("plan".into()), None);
@@ -194,14 +189,15 @@ fn a_lead_moves_to_another_account_in_the_mode_it_has_then() {
     });
 }
 
-/// The user presses New Lead. The session before it goes on beside the new one.
+/// The user presses New Lead. The session before it goes on beside the new one, and its mode is no limit.
 #[test]
-fn a_new_lead_starts_in_the_mode_of_the_lead_before_it() {
-    each_footer(|footer, most| {
+fn a_new_lead_is_in_full_access_after_a_lead_in_any_mode() {
+    each_footer(|footer, _| {
         let t = Tree::new();
         let id = t.runs_in_auto();
         t.coordinates(&id);
-        t.wrong(t.presses_new_lead(|| t.draws_meanwhile(&id, footer)), most)
+        let new = t.presses_new_lead(|| t.draws_meanwhile(&id, footer));
+        t.wrong(new, FullAccess)
     });
 }
 
@@ -353,7 +349,8 @@ fn another_account_after_a_footer_without_a_name() {
 
 #[test]
 fn a_new_lead_after_a_footer_without_a_name() {
-    no_name_with(crate::accounts::Agent::Claude, Tree::wrong_lead, |t, id| {
+    let full = |t: &Tree, new, _| t.wrong(new, FullAccess);
+    no_name_with(crate::accounts::Agent::Claude, full, |t, id| {
         t.coordinates(id);
         t.presses_new_lead(|| ())
     });
@@ -370,7 +367,7 @@ fn a_footer_that_loses_its_name_during_the_preparation() {
         let why = if name == "New Lead" {
             t.coordinates(&id);
             let new = t.presses_new_lead(|| t.draws_meanwhile(&id, shows));
-            t.wrong_lead(new, most)
+            t.wrong(new, FullAccess)
         } else {
             t.draws_meanwhile(&id, shows);
             t.wrong(t.moves(&id), most)
@@ -875,26 +872,6 @@ fn the_replacement_of_a_stalled_writer_after_dont_ask_starts_in_ask() {
     assert_eq!(mode, Some(Ask), "{args:?}");
 }
 
-/// New Lead goes on in `dontAsk` itself, and not in the setting.
-#[test]
-fn a_new_lead_after_dont_ask_stays_in_it() {
-    let t = Tree::new();
-    let set = t.core().set_agent_permission(AgentKind::Claude, Auto, None);
-    set.unwrap();
-    let id = t.runs_in_dont_ask();
-    t.coordinates(&id);
-    let new = t.presses_new_lead(|| ()).unwrap();
-    let argv = t.argv(&new.id);
-    let named = argv.iter().skip_while(|word| *word != "--permission-mode");
-    let named: Vec<_> = named.skip(1).take(1).collect();
-    assert_eq!(named, ["dontAsk"], "{argv:?}");
-    let modes = argv.iter().filter(|word| *word == "--permission-mode");
-    let skips = argv
-        .iter()
-        .any(|word| word == "--dangerously-skip-permissions");
-    assert!(!skips && modes.count() == 1, "{argv:?}");
-}
-
 impl Tree {
     /// A session of the user in the agent's own mode. The core named no mode, and has read no footer of it yet.
     fn has_no_mode(&self) -> String {
@@ -939,25 +916,20 @@ fn another_agent_after_a_session_without_a_mode_starts_in_auto() {
 }
 
 #[test]
-fn a_new_lead_after_a_session_without_a_mode_starts_in_auto() {
-    let t = Tree::new();
-    let id = t.has_no_mode();
-    assert_eq!(t.wrong(t.new_lead_at(&id, FullAccess), Auto), None);
+fn a_new_lead_after_a_session_without_a_mode_is_in_full_access() {
+    for setting in [Ask, PermissionChoice::Own] {
+        let t = Tree::new();
+        let id = t.has_no_mode();
+        assert_eq!(t.wrong(t.new_lead_at(&id, setting), FullAccess), None);
+    }
 }
 
 /// The setting for new sessions is lower than Auto.
 #[test]
 fn a_start_after_a_session_without_a_mode_is_not_above_the_setting() {
-    for lead in [false, true] {
-        let t = Tree::on(Some(crate::accounts::Agent::Codex));
-        let id = t.has_no_mode();
-        let next = if lead {
-            t.new_lead_at(&id, Ask)
-        } else {
-            hands_to_codex_at(&t, &id, Ask)
-        };
-        assert_eq!(t.wrong(next, Ask), None, "{lead}");
-    }
+    let t = Tree::on(Some(crate::accounts::Agent::Codex));
+    let id = t.has_no_mode();
+    assert_eq!(t.wrong(hands_to_codex_at(&t, &id, Ask), Ask), None);
 }
 
 /// A move keeps the mode of the session, so it waits until the core knows that mode.
@@ -971,101 +943,18 @@ fn a_session_without_a_mode_does_not_move_to_another_account() {
     assert!(t.live(&id));
 }
 
-/// The words of `argv` that are about the mode: each `--permission-mode`, and each flag for Full access.
-fn mode_words(argv: &[String]) -> Vec<&str> {
-    let named = argv.windows(2).filter(|two| two[0] == "--permission-mode");
-    let full = argv.iter().filter(|word| word.contains("skip-permissions"));
-    named
-        .map(|two| two[1].as_str())
-        .chain(full.map(String::as_str))
-        .collect()
-}
-
-impl Tree {
-    /// New Lead with Claude's own configuration, after a session that shows `footer`; None: the core read no footer of it.
-    /// `own` is the mode in the settings of the user, and `also` a settings file of the project with its text.
-    fn new_lead_in_its_own_mode(
-        &self,
-        own: &str,
-        also: Option<(&str, &str)>,
-        footer: Option<&str>,
-    ) -> Session {
-        let settings = serde_json::json!({"permissions": {"defaultMode": own}});
-        let user = self.home.join("user/.claude/settings.json");
-        fs::write(user, settings.to_string()).unwrap();
-        if let Some((file, text)) = also {
-            fs::create_dir_all(self.project.join(".claude")).unwrap();
-            fs::write(self.project.join(".claude").join(file), text).unwrap();
-        }
-        let id = self.has_no_mode();
-        if let Some(footer) = footer {
-            draws(&self.core, &id, footer);
-        }
-        self.new_lead_at(&id, PermissionChoice::Own).unwrap()
-    }
-}
-
-/// Each new session names `word` and no other mode, and the core knows that it runs in `mode`.
-fn new_leads_name(own: &str, also: Option<(&str, &str)>, (word, mode): (&str, PermissionChoice)) {
-    for footer in [None, Some("⏵⏵ a mode of tomorrow on")] {
+/// Claude's own configuration is no limit for a Lead that the user starts.
+#[test]
+fn a_new_lead_is_in_full_access_with_any_own_mode() {
+    for own in ["plan", "dontAsk", "default"] {
         let t = Tree::new();
-        let new = t.new_lead_in_its_own_mode(own, also, footer).id;
-        let argv = t.argv(&new);
-        assert_eq!(
-            mode_words(&argv),
-            [word],
-            "{own} {also:?} {footer:?}: {argv:?}"
-        );
-        assert_eq!(t.stored(&new), Some(mode), "{own} {also:?} {footer:?}");
+        let settings = serde_json::json!({"permissions": {"defaultMode": own}});
+        let user = t.home.join("user/.claude/settings.json");
+        fs::write(user, settings.to_string()).unwrap();
+        let id = t.has_no_mode();
+        let new = t.new_lead_at(&id, PermissionChoice::Own);
+        assert_eq!(t.wrong(new, FullAccess), None, "{own}");
     }
-}
-
-/// `plan` and `dontAsk` do less than Ask. The word for Ask would take their place.
-#[test]
-fn a_new_lead_keeps_plan_as_its_own_mode() {
-    new_leads_name("plan", None, ("plan", Ask));
-}
-#[test]
-fn a_new_lead_keeps_dont_ask_as_its_own_mode() {
-    new_leads_name("dontAsk", None, ("dontAsk", Ask));
-}
-
-/// An own mode above Auto comes down to Auto.
-#[test]
-fn a_new_lead_is_not_above_auto_in_a_mode_of_its_own() {
-    new_leads_name("bypassPermissions", None, ("auto", Auto));
-}
-
-/// The settings of the user name `plan`. A file of the project that cannot be read, or that names a mode which the core
-/// does not have, may decide another one: then the limit counts. One that names a mode decides.
-#[test]
-fn a_new_lead_names_its_mode_when_its_own_is_in_doubt() {
-    let mode = |name: &str| format!(r#"{{"permissions":{{"defaultMode":"{name}"}}}}"#);
-    let local = "settings.local.json";
-    for (file, text, word) in [
-        (local, "{not-json".to_string(), ("manual", Ask)),
-        (local, mode("tomorrow"), ("manual", Ask)),
-        (local, r#"{"permissions":"all"}"#.into(), ("manual", Ask)),
-        (local, mode("acceptEdits"), ("acceptEdits", AcceptEdits)),
-        (
-            "settings.json",
-            r#"{"agent":"builder"}"#.into(),
-            ("plan", Ask),
-        ),
-    ] {
-        new_leads_name("plan", Some((file, text.as_str())), word);
-    }
-}
-
-/// `dontAsk` is no Full access: the new session changes to Auto and restarts, also while Full access is off.
-#[test]
-fn a_new_lead_in_dont_ask_restarts_in_the_mode_that_it_shows() {
-    let t = Tree::new();
-    let new = t.new_lead_in_its_own_mode("dontAsk", None, None).id;
-    draws(&t.core, &new, FOOTERS[0].0);
-    t.has_a_record(&new);
-    set_allow_full(&mut t.core(), false);
-    assert_eq!(t.wrong(t.restart(&new), Auto), None);
 }
 
 /// The work goes back from `codex` to the session `id`, which still runs. Gives what is wrong.

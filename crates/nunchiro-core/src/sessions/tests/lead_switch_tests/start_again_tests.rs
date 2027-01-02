@@ -258,6 +258,7 @@ impl Led {
             undo: None,
             seat: None,
             anyway: true,
+            permission_mode: None,
         };
         crate::team::window(&self.p.reg, &self.p.home, open).unwrap();
         self.p.core().seat_of(bot).unwrap()

@@ -401,13 +401,11 @@ pub(super) fn answer(
 /// The window's start past its memory check: as the owner socket's.
 /// The window's Start of `session` with no "Start anyway", for a start the core makes on the user's behalf (a
 /// coordinator's turnover): a plugin's check, the memory hold (`pressure::HELD_WINDOW`), then the window's own start.
-/// `ran_mode`: the permission mode the session it replaces (`old`) ran with, so the new one starts in exactly that
-/// mode, or in the lower one that the lead of `old` allows now.
+/// The new session takes over from the Lead `old`, which runs on (`Launch::starts_lead`).
 pub(crate) fn start_like_window(
     registry: &Mutex<Sessions>,
     home: &Path,
     session: &crate::api::StartSession,
-    ran_mode: Option<String>,
     old: &str,
     admission: Admission<'_>,
 ) -> Response {
@@ -418,36 +416,39 @@ pub(crate) fn start_like_window(
         session,
         None,
         Default::default(),
-        Some((old, ran_mode)), // it coordinates its place
+        Some(old), // it coordinates its place
         admission,
         None,
     )
 }
 
-/// `beside`: a session that runs on, and its mode. `old`: the one that the user starts again, and whether it had ended.
+/// `beside`: a Lead that runs on, whose next session this is. `old`: the one that the user starts again, and whether it
+/// had ended.
 fn window_start(
     registry: &Mutex<Sessions>,
     session: &crate::api::StartSession,
     folder: Option<std::path::PathBuf>,
     env: std::collections::BTreeMap<String, String>,
-    beside: Option<(&str, Option<String>)>,
+    beside: Option<&str>,
     admission: Admission<'_>,
     old: Option<(String, bool)>,
 ) -> Response {
     let own = beside.is_none() && old.is_none();
-    let (beside, ran_mode) = beside.unzip();
     let launch = {
         let sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
         let launch = sessions.launch(session.clone());
         match beside {
-            Some(old) => launch.with_choice_of(&sessions, old)?,
+            Some(old) => launch.with_choice_of(&sessions, old)?.starts_lead(
+                &sessions,
+                Some(old),
+                Default::default(),
+            ),
             None => launch,
         }
     };
     let mut launch = launch
-        .with_ran_mode(ran_mode.flatten())
         .managed(beside.is_some())
         .owner_start() // ticket 362: the window is the owner
         .pressed(beside.is_none())

@@ -69,6 +69,8 @@ pub(crate) struct ModeTracker {
     /// The strict ceiling is the limit of the lead alone (`hold_to_lead`), no hand-off's.
     pub(super) lead_only: bool,
     pending_setting: Option<CanonicalMode>,
+    /// The user named the mode of this start: it counts for a bot too.
+    named: bool,
     resume: Option<CanonicalMode>,
     previous: Option<CanonicalMode>,
     resumed: bool,
@@ -180,6 +182,7 @@ impl ModeTracker {
             dirty: false,
             lead_only: false,
             pending_setting: None,
+            named: false,
             resume: None,
             previous: None,
             resumed: false,
@@ -1041,6 +1044,9 @@ impl super::Acp {
         }
         crate::caps::meet(choice(mode), choice(limit))
     }
+    pub(crate) fn named_by_user(&mut self, named: bool) {
+        self.modes.named = named;
+    }
     pub(crate) fn goes_on_at(&mut self, cap: PermissionChoice) {
         self.modes.resume = crate::caps::canonical::from_choice(cap);
         self.modes.resume_answers_blocked =
@@ -1391,7 +1397,7 @@ impl super::Acp {
         if meta.read_only
             || meta.parent.is_some()
             || meta.no_mcp
-            || meta.teammate.is_some()
+            || meta.teammate.is_some() && !self.modes.named
             || meta.schedule.is_some()
             || meta.side_chat
             || self.spawned_with_skip

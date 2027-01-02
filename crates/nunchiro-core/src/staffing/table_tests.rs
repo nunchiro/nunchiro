@@ -132,6 +132,93 @@ fn first_model_that_this_mac_offers_is_the_preferred_one() {
     assert_eq!(w.model(&row("review")), "opus");
 }
 
+/// The week of a pool: when it resets, and how far its numbers can be trusted.
+fn week(id: &str, left: u8, resets_at: Option<i64>, freshness: Freshness) -> PoolFacts {
+    let mut pool = pool(id, left);
+    pool.windows[1].resets_at = resets_at;
+    pool.windows[1].freshness = freshness;
+    pool
+}
+
+#[test]
+fn quota_that_resets_first_comes_before_the_better_fit() {
+    use Freshness::{Fresh, Stale};
+    use Style::{AllPlans, Balanced, OnePlan, QualityBoost, Save};
+    // `code` names Astra first, then Opus. Codex resets at 10:55, Claude at 10:05.
+    let (early, late) = (Some(NOW + 300), Some(NOW + 3_300));
+    let won = |claude: PoolFacts, codex: PoolFacts, style| {
+        let mut w = builder();
+        (w.pools, w.style) = (vec![claude, codex], style);
+        w.place.lead_pool = Some(p("codex:own"));
+        w.model(&row("code"))
+    };
+    let codex = || week("codex:own", 60, late, Fresh);
+    let (opus, astra) = ("opus", "gpt-6-astra");
+    for (style, wins) in [
+        (Balanced, opus),
+        (QualityBoost, opus),
+        (Save, opus),
+        (AllPlans, opus),
+        // The user keeps the work on the plan of the Lead.
+        (OnePlan, astra),
+    ] {
+        let claude = week("claude:own", 60, early, Fresh);
+        assert_eq!(won(claude, codex(), style), wins, "{style:?}");
+    }
+    for (claude, why) in [
+        (week("claude:own", 9, early, Fresh), "not enough left"),
+        (week("claude:own", 60, None, Fresh), "no reset is known"),
+        (week("claude:own", 60, early, Stale), "old numbers"),
+        (week("claude:own", 60, Some(NOW - 1), Fresh), "in the past"),
+        (week("claude:own", 60, late, Fresh), "the same moment"),
+    ] {
+        assert_eq!(won(claude, codex(), Balanced), astra, "{why}");
+    }
+    // The 5-hour window is a gate only: its own reset does not count, and nearly empty it lets the other plan go first.
+    let mut short = week("claude:own", 60, Some(NOW + 9_000), Fresh);
+    short.windows[0].resets_at = Some(NOW + 60);
+    assert_eq!(won(short, codex(), Balanced), astra);
+    let mut empty = week("claude:own", 60, early, Fresh);
+    empty.windows[0].left_pct = Some(19);
+    assert_eq!(won(empty, codex(), Balanced), astra);
+}
+
+#[test]
+fn reset_decides_in_the_fallback_and_never_over_the_users_order_of_rules() {
+    let mut w = builder();
+    w.pools = vec![
+        week("claude:own", 60, Some(NOW + 300), Freshness::Fresh),
+        week("codex:own", 60, Some(NOW + 3_300), Freshness::Fresh),
+    ];
+    assert_eq!(w.model(&rows::order()), "opus");
+    let why = w.by(&row("code")).unwrap().stamp.why;
+    assert!(why.contains("weekly resets in 5 min"), "{why}");
+    // A pin and the other maker come before the reset.
+    w.asked.pin.harness = Some(h("codex"));
+    assert_eq!(w.model(&row("code")), "gpt-6-astra");
+    let mut review = reviewing("anthropic");
+    review.pools = w.pools.clone();
+    assert_eq!(review.model(&row("review")), "gpt-6-astra");
+    // Without a row nothing changes.
+    w.asked.pin.harness = None;
+    let before = w.choose().unwrap().stamp;
+    assert!(!before.why.contains("resets"), "{}", before.why);
+}
+
+/// Antigravity names its window of five hours `gemini-5h`. Only a row reads such a name: without one, the order is today's.
+#[test]
+fn named_window_of_hours_is_a_gate_only_with_a_row() {
+    let mut w = builder();
+    (w.style, w.asked.level) = (Style::Balanced, Some(Level::Deep));
+    let (early, late) = (Some(NOW + 300), Some(NOW + 3_300));
+    let mut claude = week("claude:own", 60, early, Freshness::Fresh);
+    (claude.windows).push(window("opus-5h", 19, Freshness::Fresh));
+    w.pools = vec![claude, week("codex:own", 60, late, Freshness::Fresh)];
+    let today = w.choose().unwrap().stamp;
+    assert_eq!(today.model.as_deref(), Some("opus"), "{}", today.why);
+    assert_eq!(w.model(&row("code")), "gpt-6-astra");
+}
+
 #[test]
 fn account_off_for_auto_leaves_the_other_models_of_the_row() {
     let mut w = builder();

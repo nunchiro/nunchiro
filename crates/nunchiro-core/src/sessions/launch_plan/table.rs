@@ -4,7 +4,7 @@ use super::{
     Ask, Facts, Launch, Ledger, Level, ModelFacts, Place, Registry, Request, RouteDecision,
     RouteRefusal, Sessions, Task, Value, choose,
 };
-use crate::api::Session;
+use crate::api::{AgentKind, Session};
 use crate::ledger::Seat;
 use crate::roles::Role;
 use crate::staffing::choose::{Table, choose_from};
@@ -234,6 +234,38 @@ fn by_row(
     };
     out.rejected.extend(other.rejected);
     Err(out)
+}
+
+/// The agent that a start names for `model`, when one offers it by this name.
+pub fn agent_of_model(model: &str) -> Option<&'static str> {
+    let offers = |kind| super::super::check_model(kind, Some(model), None).is_ok();
+    let agents = [("claude", AgentKind::Claude), ("codex", AgentKind::Codex)];
+    agents.into_iter().find(|a| offers(a.1)).map(|a| a.0)
+}
+
+/// Writes the caller's own name and worktree into the start that `plan` reserved: `take` accepts only that exact start.
+pub(crate) fn own_seat(
+    registry: &Registry,
+    staffed: crate::api::Reply,
+    own: &crate::ledger::OwnSeat,
+) -> crate::api::Response {
+    let crate::api::Reply::Staff {
+        receipt: Some(receipt),
+        ..
+    } = &staffed
+    else {
+        return Ok(staffed);
+    };
+    let mut s = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?;
+    let pending = (s.worker_slots.pending.get_mut(receipt)).ok_or("operation not granted")?;
+    let mut start: crate::api::StartSession =
+        serde_json::from_value(pending.start.clone()).map_err(|e| e.to_string())?;
+    start.label.clone_from(&own.name);
+    start.worktree = own.worktree;
+    pending.start = serde_json::to_value(start).map_err(|e| e.to_string())?;
+    super::reply(pending, receipt)
 }
 
 const CHANGED: &str = "work_changed: the kind of work, or whether it touches a protected path, changed after the model was chosen. Start it again.";

@@ -125,6 +125,8 @@ struct Room<'a> {
     in_flight: u32,
     retry_ms: Option<u64>,
     tight: Option<&'a WindowFacts>,
+    /// The fullest use of the week that binds the model, when its numbers are fresh and its reset is still to come.
+    week: Option<(&'a WindowFacts, i64)>,
 }
 
 /// One candidate after step 2: passed, or removed with the moment it may come back.
@@ -141,6 +143,8 @@ struct Passed {
     base: u32,
     low_5h: bool,
     in_flight: u32,
+    /// When the week resets, in epoch seconds. Not known counts as the last one.
+    resets: u32,
 }
 
 fn label(machine: &MachineRef) -> String {
@@ -519,7 +523,14 @@ fn room<'a>(ctx: &Ctx<'a>, row: &Row<'a>, seat: &Provider, codes: &mut Vec<Strin
         codes.push("cooldown".into());
         retry_ms = retry_ms.max(Some(until));
     }
+    let now = i64::try_from(ctx.ask.now_ms / 1000).unwrap_or(i64::MAX);
+    let week = (bound.iter().copied())
+        .filter(|w| !short_window(&w.key))
+        .min_by_key(|w| (w.left_pct, std::cmp::Reverse(w.resets_at)))
+        .filter(|w| w.freshness == Freshness::Fresh)
+        .and_then(|w| Some((w, w.resets_at.filter(|at| *at > now)?)));
     Room {
+        week,
         left: u8::try_from(left).unwrap_or(u8::MAX),
         freshness: seen.freshness,
         in_flight,
@@ -529,6 +540,11 @@ fn room<'a>(ctx: &Ctx<'a>, row: &Row<'a>, seat: &Provider, codes: &mut Vec<Strin
             .filter(|w| w.left_pct.is_some())
             .min_by(|a, b| (a.left_pct, &a.key).cmp(&(b.left_pct, &b.key))),
     }
+}
+
+/// A window of hours. Only what is left of a week is lost at its reset.
+fn short_window(key: &str) -> bool {
+    key == "session" || key.ends_with("-5h")
 }
 
 /// `binds` does not know this family, and its answer must stay for a choice without a row.
@@ -672,11 +688,14 @@ fn surplus_penalty(surplus: f64) -> u32 {
     ((100.0 - clamped) * 10.0).round() as u32
 }
 
-fn session_low_5h(row: &Row, seat: &Provider, pace: Option<&PaceForecast>) -> bool {
+fn session_low_5h(ctx: &Ctx, row: &Row, seat: &Provider, pace: Option<&PaceForecast>) -> bool {
+    // A choice without a row stays as it is: it reads no other window of hours.
+    let short = |key: &str| key == "session" || (ctx.table.row.is_some() && short_window(key));
     pace.is_some_and(|p| p.low_5h)
         || (seat.shared
             && row.pool.windows.iter().any(|w| {
-                w.key == "session"
+                short(&w.key)
+                    && binds(&w.key, row.model.model.as_deref())
                     && matches!(w.freshness, Freshness::Fresh | Freshness::Stale)
                     && w.left_pct
                         .is_some_and(|pct| f64::from(pct) < super::pace::MIN_REM_5H)
@@ -812,6 +831,25 @@ fn apply_style_ranks(ctx: &Ctx, passed: &mut [Passed]) {
     for item in passed.iter_mut() {
         item.cand.rank[4] = style_rank_for(ctx, item, &anchor);
     }
+    if ctx.table.row.is_some() {
+        first_reset(ctx, passed);
+    }
+}
+
+/// With a row, the week that resets first comes before the place in the row. One plan and All plans are the user's own
+/// limits and stay in front of it. The other styles rank by the forecast, whose gates stay: what is nearly empty goes last.
+fn first_reset(ctx: &Ctx, passed: &mut [Passed]) {
+    let limits = matches!(ctx.ask.style, Style::OnePlan | Style::AllPlans);
+    for item in passed.iter_mut().filter(|_| !limits) {
+        let rank = &mut item.cand.rank;
+        (rank[3], rank[4]) = (rank[3].max(u32::from(item.low_5h)), 0);
+    }
+    let order: std::collections::BTreeSet<_> =
+        (passed.iter().map(|item| (item.resets, item.cand.rank[5]))).collect();
+    for item in passed.iter_mut() {
+        let before = order.range(..(item.resets, item.cand.rank[5])).count();
+        item.cand.rank[5] = before as u32;
+    }
 }
 
 fn rank(
@@ -904,6 +942,15 @@ fn why(ctx: &Ctx, row: &Row, room: &Room, cand: &Cand) -> String {
         }
         None => parts.push("quota not seen yet".into()),
     }
+    if let Some((week, at)) = room.week.filter(|_| ctx.table.row.is_some()) {
+        let min = (at - i64::try_from(ask.now_ms / 1000).unwrap_or(at)) / 60;
+        let when = match min {
+            0..60 => format!("{min} min"),
+            60..2_880 => format!("{} h {} min", min / 60, min % 60),
+            _ => format!("{} days", min / 1_440),
+        };
+        parts.push(format!("{} resets in {when}", week.key));
+    }
     if ctx.ask.asked.owner_move {
         parts.push("owner-selected account".into());
     } else if cand.billing != Billing::Plan {
@@ -990,7 +1037,7 @@ fn judge(ctx: &Ctx, row: &Row, code: Option<&str>) -> Judged {
             .map(|(_, code)| *code)
             .collect(),
     };
-    let low_5h = session_low_5h(row, &seat, pace);
+    let low_5h = session_low_5h(ctx, row, &seat, pace);
     Judged::Pass(Box::new(Passed {
         why: why(ctx, row, &room, &cand),
         cand,
@@ -999,6 +1046,7 @@ fn judge(ctx: &Ctx, row: &Row, code: Option<&str>) -> Judged {
         base: u32::from(row.harness.harness.as_str() != ctx.first),
         low_5h,
         in_flight: room.in_flight,
+        resets: (room.week).map_or(u32::MAX, |(_, at)| u32::try_from(at).unwrap_or(u32::MAX)),
     }))
 }
 

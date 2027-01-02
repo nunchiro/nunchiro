@@ -1,0 +1,5 @@
+{
+  "task {} has a worktree already; start the seat without --worktree": "cli: only `nunchiro agent start --item ... --worktree` sends the seat with a new worktree; the window's requests do not",
+  "{} writes files, and --read-only asks for a seat that only reads. Nothing was started.": "cli: only `nunchiro agent start --item ... --read-only` sends the seat; the window's requests do not",
+  "task {} belongs to {}: start it with this --project. Nothing was started.": "cli: only `nunchiro agent start --item ... --project` sends the seat; the window's requests do not"
+}

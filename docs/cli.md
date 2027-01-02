@@ -376,6 +376,14 @@ from warning: a due schedule (its run reads "held", not failed, with the reason)
 a lead's `team open`, and a session's start from another Mac. Each hold writes one line to the
 core's log. A session's held start waits and goes by itself, but only the start is kept: the seat starts with no first
 prompt (a `task staff --prompt` included), and the session's line names the seat's id to send it one.
+While the model table is on, a start with `--item`, `--parent` or `--after` that names no `--kind`, `--agent` or `--model`
+gets its agent from the core, with the same choice and reservation as `task staff`: the role is `--preset`, else Scout with
+`--read-only`, else Builder. It keeps its `<name>` and `--worktree`. Options that this choice cannot carry (`--env`,
+`--machine` of another Mac, `--needs`, `--skill`, `--mcp`, `--no-mcp`, `--hat`, `--resume`, `-- <args>`) are
+refused before anything is made. `--read-only` with a role that writes, and a `--project` that is not the task's, are
+refused before a place is reserved; `--project` may also name one of the task's worktrees. A `--model` without `--kind`
+starts the agent that offers this model. A start that names its agent works as before, and its reply has `"choice"`: what the core
+would choose. `--kind shell` starts an empty shell. While the table is off, nothing of this applies.
 `--skills review,docs` selects the same scoped mounts as `--skill review --skill docs`. Unknown, reserved or disallowed names stop the start. Approved third-party mounts require read-only access and block outbound Reach.
 
 Starts a session labeled `<name>`; a name that starts with `-` is refused with a usage error (`agent start --help` prints the usage and starts nothing). (`--agent acp:<name>` in place of `--kind` starts an ACP agent, with `--model` and `--effort` as in `session start`). `--machine <m>` starts it on that linked machine and `--machine local` on this Mac, or refuses with the reason; neither

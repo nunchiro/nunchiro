@@ -6,6 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod choice;
+
 /// Ticket 573 slice 2: an error starting with this exits 2: the agent waits on a question, permission or dialog.
 pub const NEEDS_ANSWER: &str = "agent_blocked";
 /// Ends with exit 2; `run` prints the agent's record.
@@ -1299,6 +1301,7 @@ fn apply_preset(
     name: &str,
     m2: &mut StartM2,
     args: &mut Vec<String>,
+    core_chooses: bool,
 ) -> Result<(String, usize), String> {
     let Reply::Roles { roles } = super::call_local(
         home,
@@ -1316,8 +1319,25 @@ fn apply_preset(
         .into_iter()
         .find(|r| r.name.eq_ignore_ascii_case(name.trim()))
         .ok_or_else(|| format!("unknown preset {name}"))?;
+    add_role(role, m2, args, core_chooses)
+}
+
+fn add_role(
+    role: nunchiro_core::roles::Role,
+    m2: &mut StartM2,
+    args: &mut Vec<String>,
+    core_chooses: bool,
+) -> Result<(String, usize), String> {
+    if core_chooses && role.writes && m2.read_only {
+        return Err(choice::refused("--read-only"));
+    }
     if !role.writes {
         m2.read_only = true;
+    }
+    if core_chooses {
+        // The core reads the role itself. A default of the role that is passed on would count as the caller's choice.
+        m2.preset = Some(role.name.clone());
+        return Ok((role.name, role.skills.pins().count()));
     }
     let at = args.iter().position(|s| s == "--").unwrap_or(args.len());
     let has = |flag: &str| args[..at].iter().any(|a| a == flag);
@@ -1419,14 +1439,9 @@ fn start_receipt(args: &mut Vec<String>) -> Result<String, String> {
     Ok(receipt)
 }
 
-fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
-    let mut m2 = parse_start_m2(tail)?;
-    let clean_needs = nunchiro_core::machines::policy::validate_needs(&m2.needs)?;
-    let target_machine = m2
-        .machine
-        .clone()
-        .or_else(|| std::env::var("NUNCHIRO_MACHINE").ok());
-    if let Some(ref m) = target_machine
+fn target_machine(m2: &StartM2) -> Result<Option<String>, String> {
+    let target = (m2.machine.clone()).or_else(|| std::env::var("NUNCHIRO_MACHINE").ok());
+    if let Some(ref m) = target
         && !m.eq_ignore_ascii_case("auto")
         && !m.eq_ignore_ascii_case("local")
         && !m.eq_ignore_ascii_case("this")
@@ -1434,18 +1449,28 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     {
         nunchiro_core::machines::valid_alias(m)?;
     }
+    Ok(target)
+}
+
+fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
+    let mut m2 = parse_start_m2(tail)?;
+    let table_on = nunchiro_core::staffing::rows::table_on();
+    let clean_needs = nunchiro_core::machines::policy::validate_needs(&m2.needs)?;
+    let target_machine = target_machine(&m2)?;
+    let core_chooses = choice::core_chooses(table_on, &m2, target_machine.as_deref())?;
     let mut args = vec![
         "session".into(),
         "start".into(),
         "--label".into(),
         name.into(),
     ];
+    args.extend(choice::named_agent(table_on, &m2).into_iter().flatten());
     for skill in &m2.skills {
         args.extend(["--skill".into(), skill.clone()]);
     }
     args.extend(m2.tail.iter().cloned());
-    let preset = m2.preset.clone();
-    let role = preset.map(|preset| apply_preset(home, &preset, &mut m2, &mut args));
+    let preset = (m2.preset.clone()).or_else(|| core_chooses.then(|| choice::role(&m2)));
+    let role = preset.map(|preset| apply_preset(home, &preset, &mut m2, &mut args, core_chooses));
     let role = role.transpose()?;
     let receipt = start_receipt(&mut args)?;
     let mut req = super::parse(&args)?;
@@ -1458,20 +1483,19 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
         );
         return Ok(());
     }
-    let start_req = if target_machine.is_some()
-        || !clean_needs.is_empty()
-        || std::env::var_os("NUNCHIRO_TOKEN").is_none()
-    {
-        Request::Machine(MachineReq::PlaceStart {
-            machine: target_machine,
-            needs: clean_needs,
-            start: Box::new(req),
-        })
-    } else {
-        req
-    };
     let prompted = m2.prompt.is_some();
-    let reply = super::call_local(home, start_req)?;
+    let (mut advice, mut level) = (None, None);
+    let reply = match &item_id {
+        Some(item) if core_chooses => {
+            let (reply, chosen) = choice::start(home, item, &m2, req, &receipt)?;
+            level = chosen;
+            reply
+        }
+        item => {
+            advice = (item.as_ref()).and_then(|id| choice::advice(home, table_on, id, &m2));
+            super::call_local(home, placed(req, target_machine, clean_needs))?
+        }
+    };
     if let Reply::Started { ref session, .. } = reply {
         if let Some(err) = super::failed_start_error(session) {
             let mut value = serde_json::to_value(&reply).map_err(|e| e.to_string())?;
@@ -1480,12 +1504,14 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
             return Err(err);
         }
         if let Some(ref tid) = item_id {
-            link_started_seat(home, tid, home_project.as_deref(), session, &m2).map_err(|e| {
-                format!(
-                    "started session {} ({}), but assigning to item {tid} failed: {e}",
-                    session.id, session.label
-                )
-            })?;
+            link_started_seat(home, tid, home_project.as_deref(), session, &m2, level).map_err(
+                |e| {
+                    format!(
+                        "started session {} ({}), but assigning to item {tid} failed: {e}",
+                        session.id, session.label
+                    )
+                },
+            )?;
         }
         if let Some(text) = m2.prompt {
             super::call_local(
@@ -1516,8 +1542,23 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     if let Some(tid) = item_id {
         value["item"] = tid.into();
     }
+    if let Some(line) = advice {
+        value["choice"] = line.into();
+    }
     println!("{value}");
     Ok(())
+}
+
+/// The start as a request that the core may place on another machine, where the caller may ask for that.
+fn placed(req: Request, machine: Option<String>, needs: Vec<String>) -> Request {
+    if machine.is_none() && needs.is_empty() && std::env::var_os("NUNCHIRO_TOKEN").is_some() {
+        return req;
+    }
+    Request::Machine(MachineReq::PlaceStart {
+        machine,
+        needs,
+        start: Box::new(req),
+    })
 }
 
 fn failover_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
@@ -1640,6 +1681,7 @@ fn link_started_seat(
     home_project: Option<&Path>,
     session: &Session,
     m2: &StartM2,
+    level: Option<nunchiro_core::team::Level>,
 ) -> Result<(), String> {
     let ledger_project = home_project
         .map(Path::to_path_buf)
@@ -1682,7 +1724,7 @@ fn link_started_seat(
             session: Some(session.id.clone()),
             cites: None,
             all: false,
-            level: None,
+            level,
             who: None,
             due: None,
             effort: None,

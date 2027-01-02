@@ -75,7 +75,7 @@ pub(crate) use item_ops::{
     item_answer,
 };
 pub use item_ops::{
-    ItemParams, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_wait_on,
+    ItemParams, OwnSeat, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_wait_on,
 };
 pub use lines::lines;
 pub use links::{LINKS_MAX, MAX_FOLLOWS_HOPS, Worker, WorkerState, workers};
@@ -87,8 +87,8 @@ pub use review::{
     BUILTIN_REVIEW_MD, compose_review_brief, load_review_instructions, review_level_floor,
 };
 use staff::reviewer_kind_prefer_other;
-pub use staff::seat_up;
 pub(crate) use staff::{StaffFor, project_pin, seat_args, staff_args, staff_plan};
+pub use staff::{agent_of_model, seat_up};
 pub use view::{DigestRow, FailedRun, SeatNow, view};
 pub(crate) use view::{digest, lead_key, live_project_leader, views, working_now};
 

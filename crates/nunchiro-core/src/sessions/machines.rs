@@ -492,6 +492,7 @@ impl Sessions {
             ) => Err("machine discovery requires unlocked owner dispatch".into()),
             Request::Machine(
                 MachineReq::RemoteService { .. }
+                | MachineReq::StoreCopyPut { .. }
                 | MachineReq::Remote { .. }
                 | MachineReq::Forwarded { .. }
                 | MachineReq::MachineStatus { .. }

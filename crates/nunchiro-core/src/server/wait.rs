@@ -48,9 +48,11 @@ pub(crate) fn reply_wait(request: &Request) -> Duration {
         | Request::Trigger {
             action: crate::schedule::triggers::Action::Fire { .. },
         } => START_REPLY_WAIT,
-        Request::Machine(crate::api::MachineReq::RemoteService { restart: true }) => {
-            RESTART_REPLY_WAIT
-        }
+        // The last step of a copy checks a whole database.
+        Request::Machine(
+            crate::api::MachineReq::RemoteService { restart: true }
+            | crate::api::MachineReq::StoreCopyPut { .. },
+        ) => RESTART_REPLY_WAIT,
         // A merge into main with no card, and a goal run's end, wait for the user's judge (`judge::LIMIT`).
         Request::Task { operation, .. } if operation == "merge" || operation == "goal-done" => {
             crate::judge::LIMIT + Duration::from_secs(150)

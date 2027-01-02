@@ -27,6 +27,21 @@ const FILES: [&str; 11] = [
 /// that say whether it counts, and what keeps an older app out.
 pub(crate) const DATABASE: [&str; 3] = ["nunchiro.db", "store.", "core.v2."];
 const COPIES: &str = "nunchiro.db.copies/";
+/// The copies of other Macs: in it a folder for each, with its own `COPIES`.
+const FROM: &str = "nunchiro.db.from/";
+/// Every folder that holds copies, or folders with copies.
+fn copies(home: &Path) -> Vec<String> {
+    let mut all = vec![COPIES.to_string(), FROM.to_string()];
+    for source in fs::read_dir(home.join(FROM))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let source = format!("{FROM}{}/", source.file_name().to_string_lossy());
+        all.extend([format!("{source}{COPIES}"), source]);
+    }
+    all
+}
 /// Never on a card: its whole content is secret.
 pub const TOKENS: &str = "tokens.json";
 /// The tools of Claude that write a file.
@@ -82,7 +97,8 @@ fn at(home: &Path, path: &Path) -> Option<PathBuf> {
         let name = e.file_name().to_string_lossy().to_lowercase();
         DATABASE.iter().any(|start| name.starts_with(start))
     });
-    let database = database.chain(list(home.join(COPIES))).map(|e| e.path());
+    let copies = copies(home).into_iter().flat_map(|f| list(home.join(f)));
+    let database = database.chain(copies).map(|e| e.path());
     let mut all = FILES
         .iter()
         .map(|f| home.join(f))
@@ -102,9 +118,9 @@ fn new_file(home: &Path, path: &Path) -> Option<PathBuf> {
     let (folder, id) = above.find_map(|p| Some((p, identity(p)?)))?;
     let rest = path.strip_prefix(folder).ok()?.to_str()?.to_lowercase();
     // The whole name: what stands above the folder that is there, and the rest.
-    let whole = ["", "team/", "folders/", COPIES]
-        .iter()
-        .find(|f| identity(&home.join(f)) == Some(id))?;
+    let mut all = copies(home);
+    all.extend(["", "team/", "folders/"].map(String::from));
+    let whole = all.iter().find(|f| identity(&home.join(f)) == Some(id))?;
     let whole = format!("{whole}{rest}");
     let one = whole
         .strip_prefix("folders/")

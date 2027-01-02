@@ -13,7 +13,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-pub use copies::{PutBack, StoreCopy, copies, newest_good, put_back};
+pub use copies::{Arriving, PutBack, StoreCopy, Told, copies, newest_good, put_back};
 pub use facts::{Whose, Words};
 pub use import::{Counts, OldFiles};
 pub use save::{Cause, SaveError, Started, Store, Tx};

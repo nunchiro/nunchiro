@@ -305,6 +305,28 @@ pub(crate) fn learned_peer<'a>(
     file.machines.get(alias)?.extra.get(PEER_ID)?.as_str()
 }
 
+/// The linked Macs that may write, off the registry lock: as `Sessions::remote_aliases`.
+pub(crate) fn writable_links(home: &Path) -> Result<Vec<String>, String> {
+    let settings = store::read_settings(&home.join("settings.json"));
+    let settings: serde_json::Value = match settings {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
+        Err(e) => return Err(e.to_string()),
+    };
+    let named = settings["machines"].as_object().into_iter().flatten();
+    let mut all = super::known(home)?;
+    all.extend(named.map(|(alias, _)| alias.clone()));
+    let file = super::policy::load_v2(home)?;
+    all.retain(|alias| !file.is_read_only(alias));
+    Ok(all)
+}
+/// Is the Mac with this machine id linked here, with the right to write? Its id was learned over that link.
+pub(crate) fn may_write(home: &Path, id: &str) -> Result<bool, String> {
+    let file = super::policy::load_v2(home)?;
+    let links = writable_links(home)?;
+    Ok(links.iter().any(|a| learned_peer(&file, a) == Some(id)))
+}
+
 pub(super) fn save_peer(home: &Path, mut file: super::policy::MetaFileV2, alias: &str, id: &str) {
     if learned_peer(&file, alias) != Some(id) {
         file.machines

@@ -977,6 +977,26 @@ fn machine_settings_socket_authority_unwrap_and_nesting_refusals() {
         "Remote {{ MachineSettings }} must be refused with exact error"
     );
 
+    // The copy of another Mac comes only from its relay, in no envelope and from nobody on this Mac.
+    let copy =
+        serde_json::json!({ "op": "store_copy_put", "source": "m1", "step": { "do": "finish" } });
+    let wrap = |op: &str| {
+        serde_json::json!({ "op": op, "machine": "mbp", "request": copy, "inner": copy,
+            "caller": { "id": "s1", "project": fwd_proj } })
+    };
+    for (token, request) in [
+        (owner_token, copy.clone()),
+        ("session-token-123", copy.clone()),
+        (owner_token, wrap("forwarded")),
+        (owner_token, wrap("machine_settings")),
+        (owner_token, wrap("remote")),
+        ("session-token-123", wrap("remote")),
+    ] {
+        let err = send_one(token, request.clone()).unwrap_err();
+        let no = ["not granted", "not permitted", "local-only", "unauthorized"];
+        assert!(no.iter().any(|no| err.contains(no)), "{request}: {err}");
+    }
+
     // 7. The skills of the roles go only to the relay of the user's other Mac: not to this socket, bare, wrapped, for
     // this Mac or for a named one, and to no other caller.
     let read = serde_json::json!({ "op": "role_skills_seen" });

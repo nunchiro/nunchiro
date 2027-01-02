@@ -118,14 +118,32 @@ fn copy_when_due(home: &Path, store: &Store) {
 }
 /// Puts a copy back, for the owner and with the core stopped.
 pub fn restore(home: &Path, number: u64) -> Result<String, String> {
+    back(home, &format!("copy {number}"), |id| {
+        place::put_back(home, number, id)
+    })
+}
+/// As `restore`, from a file, also into a home that is not there yet.
+pub fn restore_file(home: &Path, file: &Path) -> Result<String, String> {
+    if !READY {
+        return Err("the move is not ready in this version".into());
+    }
+    owner_only()?;
+    store::private_dir(home)?;
+    back(home, "the copy", |id| place::put_back_file(home, file, id))
+}
+fn back(
+    home: &Path,
+    what: &str,
+    put: impl FnOnce(&str) -> Result<nunchiro_store::PutBack, String>,
+) -> Result<String, String> {
     owner_only()?;
     let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
-    let back = place::put_back(home, number, &store::new_id()?)?;
+    let back = put(&store::new_id()?)?;
     let kept = back.kept.map_or("nothing was there before".into(), |path| {
         format!("the database of before stands in {}", path.display())
     });
     Ok(format!(
-        "copy {number} from {} is back, up to change {}; {kept}",
+        "{what} from {} is back, up to change {}; {kept}",
         local_time(back.at),
         back.head
     ))
@@ -194,5 +212,6 @@ pub fn move_home(home: &Path, half: &str) -> Result<Counts, String> {
     half(&old)
 }
 
+pub(crate) mod receive;
 #[cfg(test)]
 mod tests;

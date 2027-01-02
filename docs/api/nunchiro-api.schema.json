@@ -4449,6 +4449,87 @@
       ],
       "type": "object"
     },
+    "CopyStep": {
+      "description": "One step of `MachineReq::StoreCopyPut`.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "What the source says of its copy: when it was made (unix ms), the size and SHA-256 of the packed file, and the id\nand the last number of the database in it.",
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "do": {
+              "const": "begin",
+              "type": "string"
+            },
+            "head": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "made": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "store": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "do",
+            "made",
+            "bytes",
+            "sha256",
+            "store",
+            "head"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The base64 of the bytes that begin at `at`. In order, without a gap.",
+          "properties": {
+            "at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "data": {
+              "type": "string"
+            },
+            "do": {
+              "const": "piece",
+              "type": "string"
+            }
+          },
+          "required": [
+            "do",
+            "at",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Answered when the copy is checked and on the disk.",
+          "properties": {
+            "do": {
+              "const": "finish",
+              "type": "string"
+            }
+          },
+          "required": [
+            "do"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Counts": {
       "description": "The counts a brief and the digest give; no agent writes one.",
       "properties": {
@@ -19314,6 +19395,28 @@
             "op",
             "caller",
             "request"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The daily copy of the task database of another Mac, whose machine id is `source`. Made by that Mac's core only and\ntaken only from its relay; no envelope carries it.",
+          "properties": {
+            "op": {
+              "const": "store_copy_put",
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "step": {
+              "$ref": "#/$defs/CopyStep"
+            }
+          },
+          "required": [
+            "op",
+            "source",
+            "step"
           ],
           "type": "object",
           "x-stability": "window"

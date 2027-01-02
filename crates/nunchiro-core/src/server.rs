@@ -291,12 +291,9 @@ fn connection(
             }
             _ => {}
         }
-        if let Request::Machine(MachineReq::MachineSettings { machine, inner }) = env.request {
-            let roles = || remote::roles_for_relay(&peer, home, sessions);
-            match settings::at_socket(sessions, home, owner, roles, machine, *inner, stopping) {
-                std::ops::ControlFlow::Break(reply) => return reply,
-                std::ops::ControlFlow::Continue(req) => env.request = req,
-            }
+        match remote::for_this_mac(sessions, home, owner, &peer, env.request, stopping) {
+            std::ops::ControlFlow::Break(reply) => return reply,
+            std::ops::ControlFlow::Continue(req) => env.request = req,
         }
         match remote::dispatch_pre_lock_machine(
             home,

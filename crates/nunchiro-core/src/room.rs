@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
-    io::{Read, Write},
+    io::Write,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
@@ -34,6 +34,8 @@ pub const PIN_ID_MAX: usize = 16;
 const NAMES_MAX: usize = 256;
 /// Ticket 1089: read times kept per room (`Cursors::got`); the oldest go first. The window shows the newest 500 lines.
 const GOT_MAX: usize = 2000;
+/// What is read of a state file of a room. Far above real use: some dozen bytes for a seat.
+const STATE_MAX: u64 = 8 << 20;
 pub const PERSON: &str = "person";
 /// An ask nobody answers times out after this long (ticket 571: every ask has a deadline). `ask --wait` keeps its own
 /// (`--timeout`, 600 s by default); this one is the plain ask's, and the backstop of a wait whose caller is gone.
@@ -96,6 +98,10 @@ struct Cached {
     ino: u64,
     offset: u64,
     messages: Vec<Message>,
+    /// Lines that do not parse; they stay in the file.
+    skipped: usize,
+    /// The first of them and where it stands: when the user repairs it in place, the log is read anew.
+    bad: Option<(u64, Vec<u8>)>,
     /// A failed line behind it could not be cut off.
     cut: Option<u64>,
     kept: bool,
@@ -110,7 +116,11 @@ impl Cached {
             return Err("invalid room log".into());
         }
         let mut len = self.cut.unwrap_or(u64::MAX).min(meta.len());
-        if self.ino != meta.ino() || len < self.offset {
+        let repaired = self.bad.as_ref().is_some_and(|(at, line)| {
+            let mut now = vec![0; line.len()];
+            file.read_exact_at(&mut now, *at).is_ok() && now != *line
+        });
+        if self.ino != meta.ino() || len < self.offset || repaired {
             let cut = self.cut.filter(|_| self.ino == meta.ino());
             len = cut.unwrap_or(u64::MAX).min(meta.len());
             *self = Self {
@@ -129,11 +139,19 @@ impl Cached {
             at += (chunk.len() - kept) as u64;
             if let Some(end) = chunk[kept..].iter().rposition(|b| *b == b'\n') {
                 let end = kept + end;
-                self.messages.extend(
-                    chunk[..end]
-                        .split(|b| *b == b'\n')
-                        .filter_map(|line| serde_json::from_slice(line).ok()),
-                );
+                let mut start = self.offset;
+                for line in chunk[..end].split(|b| *b == b'\n') {
+                    match serde_json::from_slice(line) {
+                        Ok(message) => self.messages.push(message),
+                        Err(_) if line.is_empty() => {}
+                        Err(_) => {
+                            self.skipped += 1;
+                            let whole = || (start, [line, b"\n"].concat()); // a longer line can start the same
+                            self.bad.get_or_insert_with(whole);
+                        }
+                    }
+                    start += line.len() as u64 + 1;
+                }
                 self.offset += end as u64 + 1;
                 chunk.drain(..=end);
             }
@@ -415,13 +433,18 @@ impl Log {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 cache.remove(&path);
+                crate::store::unread::set(&path, None);
                 return Ok(f(&[], 0));
             }
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return crate::store::unread::noted(&path, || Err(e.to_string())),
         };
-        let cached = cache.entry(path).or_default();
-        let len = cached.follow(&file)?;
-        Ok(f(&cached.messages, len))
+        let cached = cache.entry(path.clone()).or_default();
+        let len = crate::store::unread::twice(&path, || cached.follow(&file));
+        let bad = len
+            .as_ref()
+            .map_or(Some(0), |_| Some(cached.skipped).filter(|n| *n > 0));
+        crate::store::unread::set(&path, bad);
+        Ok(f(&cached.messages, len?))
     }
     fn writable(&self, new: bool) -> std::io::Result<fs::File> {
         fs::OpenOptions::new()
@@ -474,11 +497,11 @@ impl Log {
     pub(crate) fn thread(&self, id: &str) -> Result<Thread, String> {
         self.with(|log, _| thread(log, id))
     }
-    pub(crate) fn has_read(&self, m: &Message) -> bool {
+    pub(crate) fn has_read(&self, m: &Message) -> Result<bool, String> {
         let nth = m.id.strip_prefix('m').and_then(|n| n.parse().ok());
-        let cursors = self.stored();
-        cursors.got.contains_key(&m.id)
-            || nth.is_some_and(|nth: usize| cursors.seats.get(&m.to).is_some_and(|n| *n >= nth))
+        let cursors = self.stored()?;
+        Ok(cursors.got.contains_key(&m.id)
+            || nth.is_some_and(|nth: usize| cursors.seats.get(&m.to).is_some_and(|n| *n >= nth)))
     }
     pub fn read(&self) -> Result<Vec<Message>, String> {
         self.with(|log, _| log.to_vec())
@@ -509,31 +532,45 @@ impl Log {
     pub fn find(&self, pred: impl Fn(&Message) -> bool) -> Result<Vec<Message>, String> {
         self.with(|log, _| log.iter().filter(|m| pred(m)).cloned().collect())
     }
-    fn log_ino(&self) -> u64 {
+    /// 0 without a log. An error is no new log: a change would then forget every read position.
+    fn log_ino(&self) -> Result<u64, String> {
         use std::os::unix::fs::MetadataExt;
-        fs::symlink_metadata(self.dir.join("log.jsonl")).map_or(0, |m| m.ino())
+        let path = self.dir.join("log.jsonl");
+        // Not `noted`: that the file is there does not prove that it can be read.
+        crate::store::unread::twice(&path, || match fs::symlink_metadata(&path) {
+            Ok(meta) => Ok(meta.ino()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+            Err(e) => Err(format!("log.jsonl: {e}")),
+        })
     }
-    fn cursors(&self) -> BTreeMap<String, usize> {
-        self.stored().seats
+    fn cursors(&self) -> Result<BTreeMap<String, usize>, String> {
+        Ok(self.stored()?.seats)
+    }
+    /// A state file of this room; only a missing one is empty. Any other failure is an error: the next change would
+    /// write the empty state over what the file holds.
+    fn state<T: serde::de::DeserializeOwned + Default>(&self, name: &str) -> Result<T, String> {
+        let path = self.dir.join(name);
+        crate::store::unread::noted(&path, || {
+            let file = crate::store::open_regular(&path);
+            match file.and_then(|f| crate::store::read_capped(f, STATE_MAX)) {
+                Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{name}: {e}")),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+                Err(e) => Err(format!("{name}: {e}")),
+            }
+        })
     }
     /// `cursors.json` when it was taken on this log file, else empty (for this log).
-    fn stored(&self) -> Cursors {
-        let ino = self.log_ino();
-        let stored: Cursors = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(self.dir.join("cursors.json"))
-            .ok()
-            .and_then(|f| serde_json::from_reader(std::io::BufReader::new(f)).ok())
-            .unwrap_or_default();
-        if stored.ino == ino {
+    fn stored(&self) -> Result<Cursors, String> {
+        let ino = self.log_ino()?;
+        let stored: Cursors = self.state("cursors.json")?;
+        Ok(if stored.ino == ino {
             stored
         } else {
             Cursors {
                 ino,
                 ..Cursors::default()
             }
-        }
+        })
     }
     /// Ticket 1089: keeps when `ids` reached their seat (now) and tells the window.
     fn save_got(&self, mut cursors: Cursors, ids: &[String]) -> Result<(), String> {
@@ -564,7 +601,7 @@ impl Log {
     }
     /// Ticket 1089: `ids` reached their seat outside an inbox read (an answer `ask --wait` returned, a send row).
     pub fn reached(&self, ids: &[String]) -> Result<(), String> {
-        self.save_got(self.stored(), ids)
+        self.save_got(self.stored()?, ids)
     }
     /// Ticket 1089: for each of the newest `max` lines sent to a seat (a line has one), when it reached the seat (`None`
     /// while it waits there). A typed line reached its seat when its send row turned delivered, and waits while
@@ -574,8 +611,11 @@ impl Log {
         &self,
         max: usize,
         waits: impl Fn(&str, &str) -> bool,
-    ) -> Result<BTreeMap<String, Option<u64>>, String> {
-        let cursors = self.stored();
+    ) -> BTreeMap<String, Option<u64>> {
+        // The messages show without these times while the file cannot be read.
+        let Ok(cursors) = self.stored() else {
+            return BTreeMap::new();
+        };
         self.with(|log, _| {
             let start = log.len().saturating_sub(max);
             log.iter()
@@ -607,6 +647,7 @@ impl Log {
                 })
                 .collect()
         })
+        .unwrap_or_default()
     }
     fn private_dir(&self) -> Result<(), String> {
         fs::DirBuilder::new()
@@ -868,7 +909,7 @@ impl Log {
         {
             return Err("thread names are 1-40 of a-z, 0-9, - and _".into());
         }
-        let cursors = self.cursors();
+        let cursors = self.cursors()?;
         let verdict = self.with(|log, bytes| {
             let named = |t: &String| log.iter().any(|m| m.thread == *t && m.asked_first());
             if note.is_none() && draft.thread.as_ref().is_some_and(named) {
@@ -913,7 +954,7 @@ impl Log {
     }
     /// The oldest unread messages (at least one) and how many still wait; the cursor moves past the returned ones.
     pub fn check(&self, seat: &str) -> Result<(Vec<Message>, usize), String> {
-        let mut cursors = self.stored();
+        let mut cursors = self.stored()?;
         let (found, waiting, next) = self.with(|log, _| {
             let all: Vec<_> = unread(log, &cursors.seats, seat).collect();
             let (part, rest) = all.split_at(fitting(all.iter().map(|(_, m)| *m), CHECK_BYTES));
@@ -940,28 +981,11 @@ impl Log {
     /// Writes a small state file of the room folder whole: a private temp file, then a rename.
     fn replace(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         self.private_dir()?;
-        let tmp = self.dir.join(format!("{name}.tmp"));
-        let _ = fs::remove_file(&tmp); // a leftover (or planted link) is never written through
-        fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&tmp)
-            .and_then(|mut f| f.write_all(bytes))
-            .and_then(|_| fs::rename(&tmp, self.dir.join(name)))
-            .map_err(|e| e.to_string())
+        crate::store::atomic_write(&self.dir.join(name), bytes)
     }
     /// Ticket 593: the pinned message ids of this log, in pin order. One list per room, so every window shows the same.
     pub fn pins(&self) -> Result<Vec<String>, String> {
-        let stored: Pins = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(self.dir.join("pins.json"))
-            .ok()
-            // A file far past PIN_MAX ids does not parse within this many bytes and reads as no pins.
-            .and_then(|f| serde_json::from_reader(std::io::BufReader::new(f).take(64 * 1024)).ok())
-            .unwrap_or_default();
+        let stored: Pins = self.state("pins.json")?;
         if stored.ids.is_empty() {
             return Ok(vec![]);
         }
@@ -1029,20 +1053,14 @@ impl Log {
     }
     /// Look 1117 v13 Home S3-1: the names of seats whose rows are gone (a removed teammate's seat), by session id, so the
     /// room's lines still name them, also after a teammate of that name is added again (a new seat, a new id).
-    pub fn names(&self) -> BTreeMap<String, String> {
-        fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(self.dir.join("names.json"))
-            .ok()
-            .and_then(|f| serde_json::from_reader(std::io::BufReader::new(f).take(64 * 1024)).ok())
-            .unwrap_or_default()
+    pub fn names(&self) -> Result<BTreeMap<String, String>, String> {
+        self.state("names.json")
     }
     /// Keeps `name` for the seat `id`; the caller holds the session registry, so two writes never interleave.
     /// shortcut: at most NAMES_MAX names per room, later ones are not kept (the line reads the id); trim the oldest if a
     /// room ever outlives that many removed seats.
     pub fn name_seat(&self, id: &str, name: &str) -> Result<(), String> {
-        let mut names = self.names();
+        let mut names = self.names()?;
         if names.len() >= NAMES_MAX || name.is_empty() {
             return Ok(());
         }
@@ -1059,12 +1077,12 @@ impl Log {
         Ok(())
     }
     pub fn unread(&self, seat: &str) -> Result<usize, String> {
-        let cursors = self.cursors();
+        let cursors = self.cursors()?;
         self.with(|log, _| unread(log, &cursors, seat).count())
     }
     /// The seat's unread messages; the cursor stays.
     pub fn inbox(&self, seat: &str) -> Result<Vec<Message>, String> {
-        let cursors = self.cursors();
+        let cursors = self.cursors()?;
         self.with(|log, _| {
             unread(log, &cursors, seat)
                 .map(|(_, m)| m.clone())

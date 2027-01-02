@@ -303,7 +303,7 @@ pub(crate) fn views(
     let (now, names, levels, seen, accounts, lines) = read_seat_maps(registry, &tasks, &rooms)?;
     let roles = crate::roles::Roles::open(home).list().unwrap_or_default();
     // Every task, for what each waits for and what waits for it.
-    let all = Ledger::open(home).list().unwrap_or_default();
+    let all = Ledger::open(home).list()?;
     let name = |id: &str| match names.get(id) {
         Some(label) if !label.is_empty() => label.clone(),
         _ if id == crate::room::PERSON => "the user".to_string(),

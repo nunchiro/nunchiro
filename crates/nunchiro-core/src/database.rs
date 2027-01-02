@@ -85,7 +85,11 @@ pub fn move_home(home: &Path, half: &str) -> Result<Counts, String> {
         _ => return Err("usage: nunchiro store prepare|finish".into()),
     };
     let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
-    let sessions = store::load(home)?.into_iter().map(|s| s.project).collect();
+    let (sessions, _) = store::load_live(home)?;
+    let sessions = sessions
+        .iter()
+        .filter_map(|s| s.project.to_str().map(String::from))
+        .collect();
     let old = OldFiles {
         home: home.into(),
         user: std::env::var("HOME").map_err(|_| "HOME is not set")?,

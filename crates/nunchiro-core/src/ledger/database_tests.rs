@@ -258,7 +258,7 @@ fn a_request_of_the_user_says_so_in_its_save() {
     let ledger = Ledger::open(&home);
     ledger.make(&home, None, "One", &[], false, 1).unwrap();
     let (store, _running) = moved_in(&home);
-    let registry = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    let registry = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
     let ask = json!({"op": "task", "operation": "package-background", "id": "t1", "text": "because", "project": home});
     ops::dispatch(&registry, None, serde_json::from_value(ask).unwrap()).unwrap();
     let words = nunchiro_store::Words {

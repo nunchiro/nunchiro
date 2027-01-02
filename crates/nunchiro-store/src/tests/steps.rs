@@ -49,6 +49,10 @@ fn a_change_says_what_it_was_and_how_long_it_stays() {
         ("task", task(json!({"seats": [seat]})), task(json!({"seats": [{"session": "s1", "model": "m1", "briefed": true}]})), vec![
             r#"task 0 {"seats":[{"briefed":false,"model":"m1","session":"s1"}]} {"seats":[{"briefed":true,"model":"m1","session":"s1"}]}"#.into(),
         ]),
+        // The app takes the review from a worker that got no brief.
+        ("task", task(json!({"seats": [seat]})), task(json!({"seats": [{"session": "s1", "model": "m1", "verdict": false, "kind": "codex"}]})), vec![
+            r#"task 0 {"seats":[{"briefed":false,"model":"m1","session":"s1"}]} {"seats":[{"kind":"codex","model":"m1","session":"s1","verdict":false}]}"#.into(),
+        ]),
         ("task", plain.clone(), task(json!({"review": {"pass": true}})), vec![
             r#"task 1 {} {"review":{"pass":true}}"#.into(),
             r#"review 1 - {"pass":true}"#.into(),

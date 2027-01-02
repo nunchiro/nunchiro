@@ -205,6 +205,32 @@ fn the_words_of_the_user_and_of_a_review_are_kept_whole() {
     assert_eq!(store.read().n, n);
 }
 
+/// The name in a package can be anybody's. Only the request itself tells that the user wrote it.
+#[test]
+fn a_request_of_the_user_says_so_in_its_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    let ledger = Ledger::open(&home);
+    ledger.make(&home, None, "One", &[], false, 1).unwrap();
+    let (store, _running) = moved_in(&home);
+    let registry = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    let ask = json!({"op": "task", "operation": "package-background", "id": "t1", "text": "because", "project": home});
+    ops::dispatch(&registry, None, serde_json::from_value(ask).unwrap()).unwrap();
+    let words = nunchiro_store::Words {
+        at: 0,
+        who: "user".into(),
+        session: None,
+        whose: nunchiro_store::Whose::Owner,
+        kind: "task".into(),
+        key: "t1@1".into(),
+        part: "background".into(),
+        text: "because".into(),
+        heard: true,
+        outside: None,
+    };
+    assert_eq!(store.has_words(&words), Ok(true));
+}
+
 /// The card shortens both to the same text.
 #[test]
 fn two_long_texts_with_the_same_start_are_two() {

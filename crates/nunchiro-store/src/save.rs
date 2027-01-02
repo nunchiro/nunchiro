@@ -365,9 +365,11 @@ impl Store {
     pub fn has_words(&self, words: &Words) -> Result<bool, String> {
         let sql =
             "SELECT count(*) FROM words WHERE kind = ?1 AND key = ?2 AND part = ?3 AND who = ?4
-                   AND session IS ?5 AND text = ?6 AND at >= ?7";
+                   AND session IS ?5 AND text = ?6 AND at >= ?7 AND heard = ?8";
         let w = words;
-        let all = params![w.kind, w.key, w.part, w.who, w.session, w.text, w.at];
+        let all = params![
+            w.kind, w.key, w.part, w.who, w.session, w.text, w.at, w.heard
+        ];
         self.history(|db| db.query_row(sql, all, |r| r.get::<_, i64>(0)))
             .map(|n| n > 0)
     }

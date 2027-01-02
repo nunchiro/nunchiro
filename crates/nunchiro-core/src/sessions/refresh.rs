@@ -33,6 +33,10 @@ impl Sessions {
         self.refresh_unsaved(false)?;
         self.save_unsaved()
     }
+    /// The core's tick keeps this registry current from now on.
+    pub(crate) fn kept_current(&mut self) {
+        self.ticked = true;
+    }
     /// Ticket 999: a save only when a pass left rows unsaved (`refresh_unsaved`, `deliver`) and none ran since.
     pub(super) fn save_unsaved(&mut self) -> Result<(), String> {
         if self.unsaved.load(std::sync::atomic::Ordering::SeqCst) {

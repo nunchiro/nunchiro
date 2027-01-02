@@ -306,6 +306,7 @@ impl Sessions {
             outbox_sending: Default::default(),
             ran: std::sync::Mutex::new(crate::import::Ran::load(home)), // ticket 1073
             unsaved: Default::default(),                                // ticket 999
+            ticked: false,
             #[cfg(test)]
             saves: Default::default(),
             revision: Default::default(),

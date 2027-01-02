@@ -97,6 +97,19 @@ pub(crate) fn note_post_request(
     wake
 }
 
+/// A test that holds this stops the next tick before its registry lock, as a slow save would.
+#[cfg(test)]
+pub(crate) fn tick_gate(home: &std::path::Path) -> std::sync::Arc<std::sync::Mutex<()>> {
+    use std::{
+        collections::BTreeMap,
+        path::PathBuf,
+        sync::{Arc, Mutex},
+    };
+    static GATES: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    let mut gates = GATES.lock().unwrap_or_else(|e| e.into_inner());
+    gates.entry(home.to_path_buf()).or_default().clone()
+}
+
 #[cfg(test)]
 pub(crate) fn tick_counts(home: &std::path::Path) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
     use std::{

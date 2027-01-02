@@ -345,6 +345,8 @@ pub struct Sessions {
     ran: std::sync::Mutex<crate::import::Ran>,
     // Ticket 999: a pass changed rows that are not on disk yet (`save_unsaved`); any `save` writes them with the rest.
     unsaved: std::sync::atomic::AtomicBool,
+    // A tick ran and more follow (`kept_current`); a core without its loop (most tests) brings itself up to date.
+    ticked: bool,
     // V2-6d follow-up: how many times `save` ran (tests count the writes of a path).
     #[cfg(test)]
     saves: std::sync::atomic::AtomicUsize,

@@ -152,7 +152,10 @@ fn run_tick(
     draining: &Arc<AtomicBool>,
 ) -> Result<Option<Duration>, String> {
     #[cfg(test)]
-    cadence::tick_counts(home).fetch_add(1, Ordering::SeqCst);
+    {
+        cadence::tick_counts(home).fetch_add(1, Ordering::SeqCst);
+        drop(cadence::tick_gate(home).lock());
+    }
     let (pending, in_flight, deadline) = {
         let mut registry = sessions
             .lock()

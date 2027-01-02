@@ -145,6 +145,9 @@ fn dispatch_early(home: &Path, args: &[String]) -> Option<Result<(), String>> {
                 _ => Err("usage: nunchiro store restore <number>".into()),
             })
         }
+        Some("store") if args[1..] == ["offer"] => {
+            Some(nunchiro_core::database::offer(home).map(|copy| println!("{copy}")))
+        }
         Some("store") => Some(
             nunchiro_core::database::move_home(home, args[1..].join(" ").as_str()).map(|counts| {
                 for (what, n) in counts {

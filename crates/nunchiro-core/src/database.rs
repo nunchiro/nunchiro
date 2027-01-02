@@ -1,7 +1,7 @@
 //! The task database of a home, open once in this process. None while the old files count; the rule stands in
 //! `nunchiro_store::home`.
 use crate::store;
-use nunchiro_store::{Counts, OldFiles, Store, home as place};
+use nunchiro_store::{Counts, OldFiles, Store, StoreCopy, home as place};
 use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
@@ -49,7 +49,7 @@ pub(crate) fn start(home: &Path) -> Result<Running, String> {
         Ok(_) => return Ok(Running(real(home))),
         Err(why) => why,
     };
-    Err(match place::offer(home) {
+    Err(match needed(home) {
         Ok(Some(copy)) => format!(
             "{why}. Nothing was changed. The newest good copy is number {}, from {}. To put it back: nunchiro store restore {}",
             copy.number,
@@ -109,10 +109,30 @@ fn copy_when_due(home: &Path, store: &Store) {
         eprintln!("copy of the task database: {e}");
     }
 }
+/// The newest good copy, only when the database itself is refused. A start can also fail for another reason, and then a
+/// copy in the place of a good database would lose work.
+fn needed(home: &Path) -> Result<Option<StoreCopy>, String> {
+    match place::open(home) {
+        Ok(_) => Ok(None),
+        Err(_) => place::offer(home),
+    }
+}
+/// `needed` for the window, as JSON: null or its number and time. With the core stopped.
+pub fn offer(home: &Path) -> Result<serde_json::Value, String> {
+    let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
+    let copy = needed(home)?;
+    Ok(copy.map_or(
+        serde_json::Value::Null,
+        |copy| serde_json::json!({"number": copy.number, "at": copy.at}),
+    ))
+}
 /// Puts a copy back, for the owner and with the core stopped.
 pub fn restore(home: &Path, number: u64) -> Result<String, String> {
     owner_only()?;
     let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
+    if let Ok(Some(_)) = place::open(home) {
+        return Err("the task database opens, so no copy is put in its place".into());
+    }
     let back = place::put_back(home, number, &store::new_id()?)?;
     let kept = back.kept.map_or("nothing was there before".into(), |path| {
         format!("the database of before stands in {}", path.display())

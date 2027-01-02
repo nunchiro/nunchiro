@@ -1,6 +1,7 @@
 {
  "a core runs on this home: stop it first": "cli: `nunchiro store`; the window never moves a home",
  "only the owner moves or restores a home, in a terminal outside Nunchiro": "cli: `nunchiro store`; the window never moves a home",
+ "the task database opens, so no copy is put in its place": "cli: `nunchiro store`; the window offers a copy only when the database is refused",
  "the task database went away": "cli: `nunchiro export`; the window never writes an export",
  "this home has a task database: import goes into a fresh home (set NUNCHIRO_HOME to a new folder)": "cli: `nunchiro import`; the window never imports a data file",
  "usage: nunchiro store prepare|finish|restore <number>": "cli: `nunchiro store`; the window never moves a home"

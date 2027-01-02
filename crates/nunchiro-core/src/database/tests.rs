@@ -110,8 +110,14 @@ fn a_damaged_database_stops_the_start_and_the_named_copy_comes_back() {
     drop(first);
     drop(started);
 
+    // A start that failed for another reason is no reason to lose what came after the copy.
+    assert!(offer(&home).unwrap().is_null());
+    let refused = restore(&home, 1).unwrap_err();
+    assert!(refused.contains("the task database opens"), "{refused}");
+
     let database = home.join("nunchiro.db");
     fs::write(&database, "damaged").unwrap();
+    assert_eq!(offer(&home).unwrap()["number"], 1);
     let why = start(&home).err().unwrap();
     assert!(why.contains("nunchiro store restore 1"), "{why}");
     assert_eq!(fs::read(&database).unwrap(), b"damaged");

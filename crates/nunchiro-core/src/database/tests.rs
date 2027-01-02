@@ -17,7 +17,7 @@ fn home() -> (tempfile::TempDir, PathBuf) {
 #[test]
 fn a_moved_home_has_one_store_from_start_to_stop() {
     let (_dir, home) = home();
-    start(&home).unwrap();
+    drop(start(&home).unwrap());
     assert!(
         of(&home).unwrap().is_none(),
         "a home of today uses its files"
@@ -38,7 +38,7 @@ fn a_moved_home_has_one_store_from_start_to_stop() {
         lock(&home).unwrap().is_err(),
         "the lock counts under both names"
     );
-    start(&home).unwrap();
+    let started = start(&home).unwrap();
     let store = of(&home).unwrap().unwrap();
     assert!(Arc::ptr_eq(&store, &of(&home.join(".")).unwrap().unwrap()));
     let cause = nunchiro_store::Cause {
@@ -49,13 +49,13 @@ fn a_moved_home_has_one_store_from_start_to_stop() {
     };
     let (_, n) = store.save(&cause, |t| t.remove("task", "t1")).unwrap();
     drop(store);
-    stop(&home);
+    drop(started);
     assert!(
         fs::read_to_string(home.join("store.state"))
             .unwrap()
             .contains(&format!("\"head\":{n},"))
     );
-    start(&home).unwrap();
+    let _started = start(&home).unwrap();
     assert!(
         of(&home)
             .unwrap()
@@ -64,7 +64,6 @@ fn a_moved_home_has_one_store_from_start_to_stop() {
             .get("task", "t1")
             .is_none()
     );
-    stop(&home);
 }
 
 /// Before the log, the socket or anything else of the home changes.
@@ -94,7 +93,7 @@ fn a_damaged_database_stops_the_start_and_the_named_copy_comes_back() {
     assert!(restore(&home, 1).is_err(), "the files count");
     move_home(&home, "prepare").unwrap();
     move_home(&home, "finish").unwrap();
-    start(&home).unwrap();
+    let started = start(&home).unwrap();
     let first = of(&home).unwrap().unwrap();
     let cause = nunchiro_store::Cause {
         who: "user".into(),
@@ -109,11 +108,11 @@ fn a_damaged_database_stops_the_start_and_the_named_copy_comes_back() {
     assert!(state.contains(&format!("\"head\":{n},")), "{state}");
     let id = first.id().to_string();
     drop(first);
-    stop(&home);
+    drop(started);
 
     let database = home.join("nunchiro.db");
     fs::write(&database, "damaged").unwrap();
-    let why = start(&home).unwrap_err();
+    let why = start(&home).err().unwrap();
     assert!(why.contains("nunchiro store restore 1"), "{why}");
     assert_eq!(fs::read(&database).unwrap(), b"damaged");
     let running = lock(&home).unwrap().unwrap();
@@ -124,58 +123,66 @@ fn a_damaged_database_stops_the_start_and_the_named_copy_comes_back() {
 
     // A lost state file is no reason against the copy.
     fs::remove_file(home.join("store.state")).unwrap();
-    assert!(start(&home).unwrap_err().contains("restore 1"));
+    assert!(start(&home).err().unwrap().contains("restore 1"));
     let said = restore(&home, 1).unwrap();
     let kept = said.rsplit_once(" in ").unwrap().1;
     assert_eq!(fs::read(kept).unwrap(), b"damaged");
-    start(&home).unwrap();
+    let _started = start(&home).unwrap();
     let store = of(&home).unwrap().unwrap();
     assert!(store.id() != id && store.read().get("task", "t1").is_some());
-    drop(store);
-    stop(&home);
 }
 
-/// A copy becomes the database, so an agent must not write one either. Before and after the files are there.
+/// They would carry the files as they were at the move, and say that it worked.
 #[test]
-fn copies_and_kept_files_have_the_protection_of_the_database() {
-    use crate::{
-        api::AgentKind,
-        rights_files::find,
-        sandbox::daily::{DailyLock, daily_lock_policy},
-    };
+fn a_moved_home_gives_no_export_and_takes_no_import() {
+    let (dir, home) = home();
+    let (before, after) = (dir.path().join("before"), dir.path().join("after"));
+    crate::export::export(&home, &before).unwrap();
+    for half in ["prepare", "finish"] {
+        move_home(&home, half).unwrap();
+    }
+    let refused = crate::export::export(&home, &after).unwrap_err();
+    assert!(refused.contains("are in its database") && !after.exists());
+    for old in ["ledger.json", "task-archive.jsonl"] {
+        let _ = fs::remove_file(home.join(old));
+    }
+    let refused = crate::export::import(&home, &before).unwrap_err();
+    assert!(refused.contains("has a task database"), "{refused}");
+}
+
+/// Also one that is not there yet, in other letters, and under a second name.
+#[test]
+fn every_file_of_the_database_holds_rights() {
     let (_dir, home) = home();
     let home = home.canonicalize().unwrap();
-    let names = [
+    let find = |path: &Path| crate::rights_files::find(&home, path);
+    fs::create_dir(home.join("nunchiro.db.copies")).unwrap();
+    for name in [
         "nunchiro.db",
-        "nunchiro.db-wal",
         "nunchiro.db-shm",
         "nunchiro.db.lock",
-        "nunchiro.db.kept-5",
-        "nunchiro.db.kept-5-wal",
-        "nunchiro.db.copies/00000001-5.db.gz",
-        "nunchiro.db.copies/moving",
-    ];
-    let unseen = |home: &Path| -> Vec<&str> {
-        let all = names.into_iter();
-        all.filter(|n| find(home, &home.join(n)).is_none())
-            .collect()
-    };
-    assert!(unseen(&home).is_empty(), "no file yet: {:?}", unseen(&home));
-    fs::create_dir(home.join("nunchiro.db.copies")).unwrap();
-    assert!(
-        unseen(&home).is_empty(),
-        "the folder only: {:?}",
-        unseen(&home)
-    );
-    for name in names {
-        fs::write(home.join(name), "x").unwrap();
+        "nunchiro.db.new-wal",
+        "nunchiro.db.kept-1",
+        "nunchiro.db.copies/1-2.db.gz",
+        "store.state",
+        "store.moving.new",
+        "core.v2.lock",
+        "core.v2.start.json",
+    ] {
+        let path = home.join(name);
+        assert_eq!(find(&path), Some(path.clone()), "{name} is not there");
+        assert!(find(&home.join(name.to_uppercase())).is_some(), "{name}");
+        fs::write(&path, "x").unwrap();
+        assert_eq!(find(&path), Some(path.clone()), "{name}");
+        let second = home.join("second");
+        fs::hard_link(&path, &second).unwrap();
+        assert_eq!(
+            find(&second),
+            Some(path.clone()),
+            "{name} has a second name"
+        );
+        fs::remove_file(second).unwrap();
+        fs::remove_file(path).unwrap();
     }
-    assert!(unseen(&home).is_empty(), "{:?}", unseen(&home));
-    assert!(find(&home, &home.join("notes.txt")).is_none());
-
-    let spec = DailyLock::for_home(&home, AgentKind::Codex, None, None, vec![]);
-    let policy = daily_lock_policy(&spec).unwrap();
-    let rule = format!("(prefix \"{}\")", home.join("nunchiro.db").display());
-    let denied = |l: &str| l.starts_with("(deny file-write* file-link") && l.contains(&rule);
-    assert!(policy.lines().any(denied), "{policy}");
+    assert_eq!(find(&home.join("pages")), None);
 }

@@ -10,7 +10,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-pub use nunchiro_store::home::record_path;
+pub use nunchiro_store::home::{moved, record_path};
 
 static OPEN: Mutex<BTreeMap<PathBuf, Arc<Store>>> = Mutex::new(BTreeMap::new());
 
@@ -44,10 +44,12 @@ fn take(
 pub(crate) fn of(home: &Path) -> Result<Option<Arc<Store>>, String> {
     take(home, place::open)
 }
-/// Once at the start of a core, under its lock and before anything else of the home changes.
-pub(crate) fn start(home: &Path) -> Result<(), String> {
-    let Err(why) = take(home, place::start) else {
-        return Ok(());
+/// Once at the start of a core, under its lock and before anything else of the home changes. The store closes with the
+/// answer, also when the start fails later. A refusal names the newest good copy.
+pub(crate) fn start(home: &Path) -> Result<Running, String> {
+    let why = match take(home, place::start) {
+        Ok(_) => return Ok(Running(real(home))),
+        Err(why) => why,
     };
     Err(match place::offer(home) {
         Ok(Some(copy)) => format!(
@@ -59,6 +61,17 @@ pub(crate) fn start(home: &Path) -> Result<(), String> {
         Ok(None) => why,
         Err(e) => format!("{why}. No copy can be offered now: {e}"),
     })
+}
+pub(crate) struct Running(PathBuf);
+impl Drop for Running {
+    fn drop(&mut self) {
+        let store = stores().remove(&self.0);
+        if let Some(store) = store
+            && let Err(e) = known_head(&self.0, store.read().n)
+        {
+            eprintln!("task database: {e}");
+        }
+    }
 }
 fn local_time(ms: i64) -> String {
     let t = ms.div_euclid(1000);
@@ -100,6 +113,7 @@ fn copy_when_due(home: &Path, store: &Store) {
 }
 /// Puts a copy back, for the owner and with the core stopped.
 pub fn restore(home: &Path, number: u64) -> Result<String, String> {
+    owner_only()?;
     let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
     let back = place::put_back(home, number, &store::new_id()?)?;
     let kept = back.kept.map_or("nothing was there before".into(), |path| {
@@ -118,16 +132,6 @@ pub(crate) fn known_head(home: &Path, n: i64) -> Result<(), String> {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     place::known_head(home, n)
 }
-/// The clean stop of a core.
-pub(crate) fn stop(home: &Path) {
-    let store = stores().remove(&real(home));
-    if let Some(store) = store
-        && let Err(e) = known_head(home, store.read().n)
-    {
-        eprintln!("task database: {e}");
-    }
-}
-
 /// The lock that a core holds for its whole life. `Err` holds what the system said.
 pub(crate) fn lock(home: &Path) -> Result<Result<File, std::io::Error>, String> {
     let path = place::lock_path(home);
@@ -146,6 +150,15 @@ pub(crate) fn lock(home: &Path) -> Result<Result<File, std::io::Error>, String> 
     Ok(Ok(lock))
 }
 
+/// The shell of an agent can outlive the core.
+fn owner_only() -> Result<(), String> {
+    if std::env::var_os("NUNCHIRO_SESSION").is_some() {
+        return Err(
+            "only the owner moves or restores a home, in a terminal outside Nunchiro".into(),
+        );
+    }
+    Ok(())
+}
 /// The move of a home, in two halves, so that another program can compare the database with the files in between. No core
 /// runs during either.
 pub fn move_home(home: &Path, half: &str) -> Result<Counts, String> {
@@ -154,6 +167,7 @@ pub fn move_home(home: &Path, half: &str) -> Result<Counts, String> {
         "finish" => place::finish,
         _ => return Err("usage: nunchiro store prepare|finish|restore <number>".into()),
     };
+    owner_only()?;
     let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
     let sessions = store::load_all(home)?.0;
     let sessions = sessions

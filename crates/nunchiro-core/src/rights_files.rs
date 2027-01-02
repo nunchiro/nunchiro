@@ -10,15 +10,12 @@ use std::{
 };
 
 /// Every file with rights directly under the home; `folders/<id>.json` is one too.
-const FILES: [&str; 14] = [
+const FILES: [&str; 11] = [
     "settings.json",
     "approvals.json",
     "team/bots.json",
     "team/team.json",
     "ledger.json",
-    "nunchiro.db",
-    "nunchiro.db-wal",
-    "store.state",
     "machine-meta.v1.json",
     "machine-meta.v2.json",
     "hands-apps.json",
@@ -26,12 +23,10 @@ const FILES: [&str; 14] = [
     "browser-devices.json",
     TOKENS,
 ];
+/// The task database by how its names begin, first what holds its content: the file with its log, its lock, its copies and those that were kept, the files
+/// that say whether it counts, and what keeps an older app out.
+pub(crate) const DATABASE: [&str; 3] = ["nunchiro.db", "store.", "core.v2."];
 const COPIES: &str = "nunchiro.db.copies/";
-/// The task database, its log, its lock, its copies and what a restore kept: a copy becomes the database.
-fn of_database(name: &str) -> bool {
-    name.to_lowercase()
-        .starts_with(nunchiro_store::home::DATABASE)
-}
 /// Never on a card: its whole content is secret.
 pub const TOKENS: &str = "tokens.json";
 /// The tools of Claude that write a file.
@@ -82,19 +77,17 @@ fn at(home: &Path, path: &Path) -> Option<PathBuf> {
         p.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("json"))
     });
-    let copies = home.join(COPIES);
-    let database = [home, &copies]
-        .into_iter()
-        .filter_map(|f| fs::read_dir(f).ok());
-    let database = database.flatten().filter_map(|e| Some(e.ok()?.path()));
-    let database = database.filter(|p| {
-        p.parent() == Some(&copies)
-            || p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(of_database)
+    let list = |folder: PathBuf| fs::read_dir(folder).into_iter().flatten().flatten();
+    let database = list(home.into()).filter(|e| {
+        let name = e.file_name().to_string_lossy().to_lowercase();
+        DATABASE.iter().any(|start| name.starts_with(start))
     });
-    let all = FILES.iter().map(|f| home.join(f));
-    let mut all = all.chain(folder).chain(database);
+    let database = database.chain(list(home.join(COPIES))).map(|e| e.path());
+    let mut all = FILES
+        .iter()
+        .map(|f| home.join(f))
+        .chain(folder)
+        .chain(database);
     let file = all.find(|f| identity(f) == Some(id))?;
     Some(file.canonicalize().unwrap_or(file))
 }
@@ -116,7 +109,8 @@ fn new_file(home: &Path, path: &Path) -> Option<PathBuf> {
     let one = whole
         .strip_prefix("folders/")
         .and_then(|f| f.strip_suffix(".json"));
-    (FILES.contains(&&*whole) || of_database(&whole) || one.is_some_and(|f| !f.contains('/')))
+    let database = DATABASE.iter().any(|start| whole.starts_with(start));
+    (database || FILES.contains(&&*whole) || one.is_some_and(|f| !f.contains('/')))
         .then(|| home.join(whole))
 }
 

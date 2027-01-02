@@ -259,8 +259,13 @@ fn render_secret_read_denies(
         for file in SECRET_HOME_FILES {
             denies.push(format!("(literal {})", sbpl_literal(&home.join(file))?));
         }
-        // The answers also under the name a damaged file is kept by.
-        for start in ["approvals", "task-answers.json"] {
+        // The answers also under the name a damaged file is kept by. The task database keeps the same answers whole, in
+        // its log and its copies too.
+        for start in [
+            "approvals",
+            "task-answers.json",
+            crate::rights_files::DATABASE[0],
+        ] {
             denies.push(format!("(prefix {})", sbpl_literal(&home.join(start))?));
         }
         denies.push(format!(
@@ -366,9 +371,9 @@ fn render_tail_denies(
         for file in PROTECTED_HOME_FILES {
             explicit_denies.push(format!("(literal {})", sbpl_literal(&home.join(file))?));
         }
-        // Its log, its lock, its copies and what a restore kept, whatever their names end with.
-        let database = home.join(nunchiro_store::home::DATABASE);
-        explicit_denies.push(format!("(prefix {})", sbpl_literal(&database)?));
+        for start in crate::rights_files::DATABASE {
+            explicit_denies.push(format!("(prefix {})", sbpl_literal(&home.join(start))?));
+        }
     }
     for u in user_homes {
         for sub in [".codex", ".claude", ".gemini", ".config"] {

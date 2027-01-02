@@ -45,9 +45,10 @@ fn home(dir: &Path) -> OldFiles {
         fs::create_dir_all(home.join(folder)).unwrap();
     }
     let app = plan("/w/app");
+    let (ledger, board) = (ledger().to_string(), board().to_string());
     let all: [(String, &[u8]); 11] = [
-        ("ledger.json".into(), ledger().to_string().as_bytes()),
-        ("board.json".into(), board().to_string().as_bytes()),
+        ("ledger.json".into(), ledger.as_bytes()),
+        ("board.json".into(), board.as_bytes()),
         ("task-archive.jsonl".into(), ARCHIVE),
         (format!("{app}.json"), PLAN.as_bytes()),
         (format!("{app}.previous.json"), b"{\n \"v\": 1\n}\n"),

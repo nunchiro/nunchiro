@@ -81,16 +81,17 @@ impl Fact {
         };
         Ok(())
     }
-    /// Every row of both tables that stays for good, by its number.
-    pub fn all(db: &Connection) -> rusqlite::Result<Vec<Self>> {
-        let mut all: Vec<(i64, Self)> = vec![];
-        let mut sql = db.prepare("SELECT n, kind, key, now FROM change WHERE stays = 1")?;
+    /// Every row of both tables that stays for good, with its number and save.
+    pub fn all(db: &Connection) -> rusqlite::Result<Vec<(i64, i64, Self)>> {
+        let mut all = vec![];
+        let mut sql = db.prepare("SELECT n, save, kind, key, now FROM change WHERE stays = 1")?;
         let mut rows = sql.query([])?;
         while let Some(r) = rows.next()? {
-            all.push((r.get(0)?, Self::Event(r.get(1)?, r.get(2)?, r.get(3)?)));
+            let step = Self::Event(r.get(2)?, r.get(3)?, r.get(4)?);
+            all.push((r.get(0)?, r.get(1)?, step));
         }
         let mut sql = db.prepare(
-            "SELECT n, at, who, session, whose = 'owner', kind, key, part, text, heard, outside FROM words",
+            "SELECT n, at, who, session, whose = 'owner', kind, key, part, text, heard, outside, save FROM words",
         )?;
         let mut rows = sql.query([])?;
         while let Some(r) = rows.next()? {
@@ -107,9 +108,9 @@ impl Fact {
                 heard: r.get(9)?,
                 outside: r.get(10)?,
             };
-            all.push((r.get(0)?, Self::Words(words)));
+            all.push((r.get(0)?, r.get(11)?, Self::Words(words)));
         }
-        all.sort_by_key(|(n, _)| *n);
-        Ok(all.into_iter().map(|(_, fact)| fact).collect())
+        all.sort_by_key(|(n, ..)| *n);
+        Ok(all)
     }
 }

@@ -2,6 +2,8 @@
 use super::*;
 use crate::ledger::Ledger;
 
+type Ask<'a> = &'a dyn Fn() -> Result<(), String>;
+
 #[test]
 fn an_unreadable_ledger_widens_no_right_and_starts_nothing() {
     let home = scratch("unread-ledger");
@@ -125,7 +127,7 @@ fn one_failed_read_opens_no_gate() {
         }
     }
     let wt = repo.as_path();
-    let asks: [(&str, &dyn Fn() -> Result<(), String>); 7] = [
+    let asks: [(&str, Ask); 7] = [
         ("depth", &|| core.check_depth(&reviewer)),
         ("writer", &|| ledger.writer_free(wt, |_| false)),
         ("made", &|| {

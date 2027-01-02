@@ -11,6 +11,7 @@ use std::{
 };
 
 pub(crate) mod save;
+pub(crate) mod steps;
 
 pub use nunchiro_store::home::record_path;
 

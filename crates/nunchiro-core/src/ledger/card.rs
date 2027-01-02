@@ -89,6 +89,7 @@ pub(super) fn save_answer(
     at: u64,
     outside: Option<Source>,
 ) {
+    task.user_answered(ask, reply, at, outside);
     if !ask.id.starts_with("ask-") || ask.by == "core" || ask.by.starts_with("policy:") {
         return;
     }
@@ -239,11 +240,11 @@ pub(super) fn write_lines_locked(
         return Ok(false);
     };
     let mark = may_write_locked(sessions, who, t, false)?;
-    let mut changed = false;
-    for (line, said) in [
-        (&mut t.lines.goal, &item.goal),
-        (&mut t.lines.now, &item.now),
-        (&mut t.lines.next, &item.next),
+    let (mut changed, mut wrote) = (false, vec![]);
+    for (part, line, said) in [
+        ("goal", &mut t.lines.goal, &item.goal),
+        ("now", &mut t.lines.now, &item.now),
+        ("next", &mut t.lines.next, &item.next),
     ] {
         let Some(text) = said.as_deref().map(|s| clean(s, LINE_BYTES)) else {
             continue;
@@ -258,6 +259,12 @@ pub(super) fn write_lines_locked(
                 ..mark.clone()
             });
             changed = true;
+            wrote.extend(said.as_deref().map(|raw| (part, raw)));
+        }
+    }
+    if mark.by == "user" {
+        for (part, raw) in wrote {
+            t.user_wrote(mark.at, part, raw);
         }
     }
     Ok(changed)
@@ -326,6 +333,9 @@ pub(super) fn op_note(ctx: TaskContext<'_>, who: &Who, ask: &TaskAsk) -> crate::
         }
         t.updated = mark.at;
         t.bump_seq();
+        if mark.by == "user" {
+            t.user_wrote(mark.at, "note", &ask.text);
+        }
         t.notes.push(CardText { text, ..mark });
         Ok(true)
     })?;

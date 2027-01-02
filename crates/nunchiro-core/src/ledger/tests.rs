@@ -932,6 +932,7 @@ fn a_yes_for_the_working_branch_is_no_reviewed_work_on_main() {
 
 fn task_without_package() -> Task {
     Task {
+        said: vec![],
         id: "t3".into(),
         place: "/p".into(),
         title: "Tax in cents".into(),

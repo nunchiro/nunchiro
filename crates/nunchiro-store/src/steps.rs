@@ -76,7 +76,7 @@ pub(crate) fn of(kind: &str, old: Option<&Record>, new: Option<&Record>) -> (Ste
             "handed",
             "direction",
         ])),
-        "board" | "deleted" | "done_at" | "held" | "hosted" | "item_meta" | "ledger"
+        "board" | "deleted" | "done_at" | "held" | "hosted" | "item_meta" | "ledger" | "noted"
         | "package" | "road" | "road_previous" | "seen" | "take" => Some(false),
         _ => None,
     };
@@ -119,18 +119,6 @@ fn steps(a: &Fields, b: &Fields) -> Vec<Fact> {
         && a.get("review") != Some(review)
     {
         all.push(event("review", review));
-    }
-    // The real merge, as GitHub tells it. Later looks at the same pull request say nothing new.
-    let merged = |l: &Value| {
-        l["merged"]
-            .is_object()
-            .then(|| (l["repo"].clone(), l["number"].clone()))
-    };
-    let before: Vec<_> = list(a, "links").filter_map(merged).collect();
-    for link in list(b, "links") {
-        if merged(link).is_some_and(|pr| !before.contains(&pr)) {
-            all.push(event("merge", link));
-        }
     }
     all
 }

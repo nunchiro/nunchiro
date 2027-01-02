@@ -50,6 +50,7 @@ impl Ledger {
                 t.updated = review.at;
                 t.merge = None; // the yes was for the earlier review's files
                 fixed(t, &review);
+                t.reviewed(&review);
                 t.kind = kind.clone().or(t.kind.take());
                 t.review = Some(Review {
                     note: super::note(&review.note),

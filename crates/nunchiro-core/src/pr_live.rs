@@ -38,7 +38,7 @@ pub const MAX_REPOS: usize = 10;
 /// What the owner may pin in total (stored in settings.json).
 pub const MAX_PINNED: usize = 100;
 /// Fields asked of each PR; titles and branch names are never asked, so they cannot reach the window.
-const FIELDS: &str = "number url state isDraft reviewDecision commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}";
+const FIELDS: &str = "number url state isDraft reviewDecision mergedAt baseRefName mergeCommit{oid} commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}";
 /// The user environment `gh` keeps: PATH to find it, HOME for its config and keychain lookup, GH_CONFIG_DIR (and for
 /// glab GLAB_CONFIG_DIR) when the user moved its config there. Everything else is cleared: tokens (gh's own login is the only auth), DO_NOT_TRACK
 /// (telemetry is turned off explicitly instead), GH_HOST (tier-1 links are github.com only, pinned by `--hostname`).
@@ -61,6 +61,40 @@ pub(crate) struct PullNow {
     state: crate::ledger::PrSeen,
     checks: &'static str,
     head: String,
+}
+
+type Merges = BTreeMap<(String, u32), Value>;
+static MERGES: LazyLock<Mutex<Merges>> = LazyLock::new(Default::default);
+
+/// Each merged pull request that an answer of GitHub named, by `owner/name` in lower case and number. In memory;
+/// `database::steps` keeps it with its task.
+pub(crate) fn merges() -> Merges {
+    MERGES.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+/// `stdout`: the answer to `argv(owner, repo, numbers)`.
+pub(crate) fn note_merges(owner: &str, repo: &str, numbers: &[u64], stdout: &[u8]) {
+    let answer: Value = serde_json::from_slice(stdout).unwrap_or_default();
+    for n in numbers {
+        let pull = &answer["data"]["repository"][format!("p{n}")];
+        let known = |v: &Value| v.as_str().filter(|s| s.len() <= 255).map(String::from);
+        let (Some("MERGED"), Some(n), Ok(number)) = (
+            pull["state"].as_str(),
+            pull["number"].as_u64().filter(|said| said == n),
+            u32::try_from(*n),
+        ) else {
+            continue;
+        };
+        let name = format!("{owner}/{repo}");
+        let merge = serde_json::json!({
+            "repo": name,
+            "number": n,
+            "base": known(&pull["baseRefName"]),
+            "merge_commit": known(&pull["mergeCommit"]["oid"]),
+            "merged_at": known(&pull["mergedAt"]),
+        });
+        let mut all = MERGES.lock().unwrap_or_else(|e| e.into_inner());
+        all.insert((name.to_lowercase(), number), merge);
+    }
 }
 
 /// `^[A-Za-z0-9._-]{1,100}$`, not `.`/`..`-shaped and not a leading `-`.
@@ -263,6 +297,7 @@ impl Batch {
         };
         // A partial answer (one PR not found) still carries the others.
         if let Ok(live) = read(&self.owner, &self.repo, &self.numbers, &out.stdout) {
+            note_merges(&self.owner, &self.repo, &self.numbers, &out.stdout);
             return Outcome::Live(live);
         }
         let err = String::from_utf8_lossy(&out.stderr);
@@ -1197,6 +1232,7 @@ fn run_close_batch(
     let Ok(live) = parse(owner, repo, numbers, &out.stdout) else {
         return BTreeMap::new();
     };
+    note_merges(owner, repo, numbers, &out.stdout);
     let full_repo = format!("{owner}/{repo}");
     let mut mapped = BTreeMap::new();
     for item in live {

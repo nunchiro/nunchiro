@@ -36,6 +36,7 @@ pub(crate) mod record;
 pub mod redact;
 mod remotes; // what a project's git remotes mean for the no-card route into main
 mod results;
+mod said; // the whole words of the user and of reviews, for the history
 mod save; // reading, finishing and writing one change
 pub(crate) use save::{LedgerLock, together};
 pub(crate) mod resume;
@@ -1177,7 +1178,7 @@ impl Ledger {
         text: &str,
         now: u64,
     ) -> Result<bool, String> {
-        let text = line(text, LINE_MAX);
+        let (raw, text) = (text, line(text, LINE_MAX));
         if text.is_empty() {
             return Ok(false);
         }
@@ -1194,6 +1195,7 @@ impl Ledger {
             }) {
                 return Ok((true, false));
             }
+            t.user_told(now, session, raw);
             t.told.push(Told {
                 at: now,
                 session: session.into(),
@@ -1457,6 +1459,7 @@ fn build_new_task(
 ) -> Result<Task, String> {
     let ordered = (!after.is_empty()).then(|| Ordered::new(orderer, now));
     let mut task = Task {
+        said: vec![],
         id,
         place: place.into(),
         title,

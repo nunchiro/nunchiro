@@ -41,6 +41,9 @@ pub struct AutoRisk {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Task {
+    /// What was said in this change, whole. Never stored here: the save takes it into the history (`said`).
+    #[serde(skip)]
+    pub said: Vec<nunchiro_store::Words>,
     pub id: String,
     /// The project root, or the Home folder.
     pub place: PathBuf,

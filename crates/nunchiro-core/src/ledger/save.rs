@@ -11,12 +11,18 @@ fn said(e: impl std::fmt::Display) -> String {
 }
 /// Everything of one change, and each closed task that left the list whole. The caller holds `CHANGE`, so nobody saved
 /// other tasks since they were read.
-fn keep(db: &nunchiro_store::Store, stored: &Stored, left: &[Task]) -> Result<(), String> {
+fn keep(
+    db: &nunchiro_store::Store,
+    stored: &Stored,
+    left: &[Task],
+    words: Vec<nunchiro_store::Words>,
+) -> Result<(), String> {
     let all = serde_json::to_value(stored).map_err(said)?;
     let left = left.iter().map(serde_json::to_value);
     let left = left.collect::<Result<Vec<_>, _>>().map_err(said)?;
     database::save::edit(db, |e| {
         e.left.extend(left);
+        e.said.extend(words);
         e.documents.insert("ledger.json", all);
     })
 }
@@ -162,7 +168,7 @@ impl Ledger {
             let mut stored: Stored = serde_json::from_value(raw).map_err(said)?;
             Self::migrate_departures(&mut stored);
             if let Some(db) = &db {
-                return keep(db, &stored, &[]).map(|()| cleared);
+                return keep(db, &stored, &[], vec![]).map(|()| cleared);
             }
             self.ensure_pre_m2_backup()?;
             let out = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
@@ -262,6 +268,8 @@ impl Ledger {
                 }
             }
             finalize_tasks(&before, &mut stored.tasks);
+            let said = stored.tasks.iter_mut().map(|t| std::mem::take(&mut t.said));
+            let said = said.flatten().collect();
             let counted = results::mark(&before, &mut stored.tasks);
             cap_owed(&mut stored.owed);
             // The oldest closed tasks go first; an open task is never dropped.
@@ -309,7 +317,7 @@ impl Ledger {
                     all.extend(stored.pruned.take());
                     let stands: HashSet<_> = stored.tasks.iter().map(|t| &t.id).collect();
                     all.retain(|t| t.closed.is_some() && !stands.contains(&t.id));
-                    keep(db, &stored, &all)
+                    keep(db, &stored, &all, said)
                 }
                 None => self.write_file(&mut stored, untrimmed, &dependencies, reopened)?,
             };

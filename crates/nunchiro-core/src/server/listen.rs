@@ -522,6 +522,7 @@ pub(super) fn observer_jobs(
             let mut sessions = registry.lock().ok()?;
             child.apply(&mut sessions);
         }
+        crate::database::steps::look(registry);
         *child_check = std::time::Instant::now();
     }
     let mut sessions = registry.lock().ok()?;

@@ -10,6 +10,8 @@ pub(crate) struct Edits {
     /// Closed tasks that left the list, whole.
     pub left: Vec<Value>,
     pub packages: BTreeMap<String, String>,
+    /// Whole texts for the history.
+    pub said: Vec<nunchiro_store::Words>,
     /// A refusal that is noted in the history of a card, so an error of the request keeps these edits.
     pub refusal: bool,
     failed: Option<String>,
@@ -110,10 +112,13 @@ fn write(db: &Store, edits: &Edits) -> Result<(), String> {
         for (task, text) in &edits.packages {
             tx.set_package(task, Some(text.clone()))?;
         }
-        Ok(())
+        edits.said.iter().try_for_each(|w| tx.words(w.clone()))
     })
 }
-fn save<T>(db: &Store, f: impl FnOnce(&mut Tx<'_>) -> Result<T, String>) -> Result<T, String> {
+pub(crate) fn save<T>(
+    db: &Store,
+    f: impl FnOnce(&mut Tx<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     let cause = Cause {
         who: "core".into(),
         started: Started::Unknown,

@@ -55,14 +55,6 @@ fn a_change_says_what_it_was_and_how_long_it_stays() {
         ]),
         // A review that goes with its folder is no result.
         ("task", task(json!({"review": {"pass": true}})), plain.clone(), vec![r#"task 0 {"review":{"pass":true}} {}"#.into()]),
-        // The merge once, also when the link is looked at again later.
-        ("task", task(json!({"links": [{"repo": "r", "number": 1}]})), task(json!({"links": [{"repo": "r", "number": 1, "merged": {"sha": "c"}}]})), vec![
-            r#"task 1 {"links":[{"number":1,"repo":"r"}]} {"links":[{"merged":{"sha":"c"},"number":1,"repo":"r"}]}"#.into(),
-            r#"merge 1 - {"merged":{"sha":"c"},"number":1,"repo":"r"}"#.into(),
-        ]),
-        ("task", task(json!({"links": [{"repo": "r", "number": 1, "merged": {"sha": "c"}}]})), task(json!({"links": [{"repo": "r", "number": 1, "merged": {"sha": "c"}, "seen_at": 2}]})), vec![
-            r#"task 0 {"links":[{"merged":{"sha":"c"},"number":1,"repo":"r"}]} {"links":[{"merged":{"sha":"c"},"number":1,"repo":"r","seen_at":2}]}"#.into(),
-        ]),
         ("place", json!({"coordinator": "a"}), json!({"coordinator": "b"}), vec![r#"place 1 {"coordinator":"a"} {"coordinator":"b"}"#.into()]),
         ("place", json!({"way": "a"}), json!({"way": "b"}), vec![r#"place 0 {"way":"a"} {"way":"b"}"#.into()]),
         ("resolved", Value::Null, json!(5), vec![r#"resolved 1 - {"value":5}"#.into()]),
@@ -93,4 +85,23 @@ fn a_save_with_a_key_step_stays_whole() {
         "SELECT group_concat(kind || coalesce(stays, '-')) FROM (SELECT * FROM change ORDER BY n)";
     let all: String = db.query_row(all, [], |r| r.get(0)).unwrap();
     assert_eq!(all, "a new kind-,old_task1,seen1,seen0");
+}
+
+#[test]
+fn what_is_seen_again_gives_a_row_only_when_it_differs() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, path) = fresh(dir.path());
+    for model in ["m1", "m1", "m2"] {
+        let saved = store.save(&cause(), |t| {
+            t.noted("worker", "t1@1", "s1", &json!({"model": model}))?;
+            t.noted("worker", "t1@1", "s2", &json!({"model": "m1"}))
+        });
+        saved.unwrap();
+    }
+    let last = store.read().last_noted("worker", "t1@1", "s1");
+    assert_eq!(last, Some(json!({"model": "m2"})));
+    let db = Connection::open(&path).unwrap();
+    let all = "SELECT group_concat(now, ' ') FROM (SELECT now FROM change WHERE kind = 'worker' ORDER BY n)";
+    let all: String = db.query_row(all, [], |r| r.get(0)).unwrap();
+    assert_eq!(all, r#"{"model":"m1"} {"model":"m1"} {"model":"m2"}"#);
 }

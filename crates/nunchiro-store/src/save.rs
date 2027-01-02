@@ -97,6 +97,21 @@ impl Tx<'_> {
     ) -> Result<(), String> {
         self.step(|t| Fact::event(kind, key, facts).map(|e| t.facts.push(e)))
     }
+    /// A step that the app sees again and again: a row only when it differs from the last one about `of`.
+    pub fn noted(
+        &mut self,
+        kind: &str,
+        key: &str,
+        of: &str,
+        facts: &serde_json::Value,
+    ) -> Result<(), String> {
+        let (at, body) = (noted(kind, key, of), facts.to_string());
+        if self.get(NOTED, &at).is_some_and(|r| *r.body == *body) {
+            return Ok(());
+        }
+        self.put(NOTED, &at, 0, None, body)?;
+        self.event(kind, key, facts)
+    }
     /// It keeps the project of a record: to move one, remove it and put it in the same save.
     pub fn put(
         &mut self,
@@ -150,6 +165,18 @@ impl Tx<'_> {
     pub fn step<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
         let inside = self.inside;
         f(self).inspect_err(|e| guard(inside).fail(SaveError::Refused(e.clone())))
+    }
+}
+
+const NOTED: &str = "noted";
+fn noted(kind: &str, key: &str, of: &str) -> String {
+    format!("{kind} {key} {of}")
+}
+impl State {
+    /// What the last row of `Tx::noted` says.
+    pub fn last_noted(&self, kind: &str, key: &str, of: &str) -> Option<serde_json::Value> {
+        let last = self.get(NOTED, &noted(kind, key, of))?;
+        serde_json::from_str(&last.body).ok()
     }
 }
 

@@ -9,7 +9,7 @@ pub enum Whose {
     Review,
 }
 /// One text, masked by the caller and never shortened for a display.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Words {
     /// Unix milliseconds.
     pub at: i64,

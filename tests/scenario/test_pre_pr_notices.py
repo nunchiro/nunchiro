@@ -10,6 +10,9 @@ STUBS = {
     "scripts/check-messages.sh": "exit 0\n",
     # Old notices.
     "scripts/gen-notices.sh": 'echo "gen-notices $*" >> ran\nexit 1\n',
+    "scripts/test.sh": 'echo "tests" >> ran\n',
+    "crates/c/src/wire.rs": "#[derive(JsonSchema)]\n",
+    "crates/c/src/other.rs": "",
     "scripts/changed-tests.py": 'print("nextest: none")\n',
     ".github/scripts/web-core.sh": "exit 0\n",
     ".github/scripts/ratchets.py": "",
@@ -24,7 +27,7 @@ def git(d, *a):
 
 
 class PrePrNotices(unittest.TestCase):
-    def run_with(self, changed):
+    def run_with(self, changed, *mode):
         os.makedirs(os.path.join(ROOT, ".scratch"), exist_ok=True)
         d = tempfile.mkdtemp(dir=os.path.join(ROOT, ".scratch"), prefix="prepr-")
         self.addCleanup(shutil.rmtree, d, True)
@@ -47,7 +50,7 @@ class PrePrNotices(unittest.TestCase):
             f.write("new\n")
         git(d, "commit", "-qam", "change")
         env = {**os.environ, "PATH": f"{d}/.bin:{os.environ['PATH']}"}
-        p = subprocess.run(["sh", "scripts/pre-pr.sh", "base"], cwd=d, capture_output=True, text=True, env=env, timeout=60)
+        p = subprocess.run(["sh", "scripts/pre-pr.sh", *mode, "base"], cwd=d, capture_output=True, text=True, env=env, timeout=60)
         ran = os.path.join(d, "ran")
         if not os.path.exists(ran):
             return p, ""
@@ -59,6 +62,12 @@ class PrePrNotices(unittest.TestCase):
         self.assertEqual(ran, "gen-notices --check\n", p.stdout + p.stderr)
         self.assertIn("pre-pr: FAIL licence notices", p.stdout)
         self.assertEqual(p.returncode, 1)
+
+    def test_before_the_queue_only_the_generated_files_a_change_can_touch_are_checked(self):
+        for changed, code, want in (("README.md", 0, ""), ("crates/c/src/other.rs", 0, ""), ("crates/c/src/wire.rs", 0, "tests\n"),
+                                    ("Cargo.lock", 1, "gen-notices --check\ntests\n")):
+            p, ran = self.run_with(changed, "--queue")
+            self.assertEqual((p.returncode, ran), (code, want), changed + p.stdout + p.stderr)
 
     def test_a_change_of_no_input_runs_no_notice_check(self):
         p, ran = self.run_with("README.md")

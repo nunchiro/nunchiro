@@ -7,6 +7,8 @@
 #   slowest  20 tests that were the slowest of the merge queue, each in its own process. Most of them protect the mode of a
 #            resumed session and the words of a stopped Enter: a change there runs them by name with --features measure.
 #            A test goes back to the default suite when it is fast.
+#            One more waits in real time for a redraw: claude_2_1_337_own_add_dir_auto_accepts_down_then_enter goes back
+#            when it has its own clock (TEST-REDRAW-3S-01).
 #   floods   2 socket floods (owner_hardening refill); skipped when the 1-minute load is 15 or more (V1A-17 host rule)
 #   live     3 real-agent and real-gh tests (agent_canary real_fresh_start, pr real_gh, artifact_skill deny rules):
 #            need a signed-in claude, codex and gh and the network; one cheap Haiku call. Skipped when one is missing.
@@ -59,6 +61,7 @@ for t in \
   sessions::tests::drop_closed_bounds_token_rows_and_keeps_their_origins \
   sessions::tests::limit_breaker_tests::typed_text_tests::the_table_of_typed_texts \
   sessions::tests::closed_rows_stay_bounded_after_200_closes \
+  sessions::tests::claude_2_1_337_own_add_dir_auto_accepts_down_then_enter \
   sessions::tests::lead_switch_tests::start_again_tests::ended_bot_tests::a_worker_leaves_the_conversation_of_the_bot_as_it_is \
   sessions::tests::lead_switch_tests::start_again_tests::ended_bot_tests::a_worker_gets_no_lead_seat_with_the_conversation_of_the_bot \
   sessions::tests::lead_switch_tests::start_again_tests::ended_bot_tests::a_worker_resumes_no_conversation_of_a_bot \

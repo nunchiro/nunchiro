@@ -309,6 +309,9 @@ jobs:
           export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/gitconfig"
           git config --global user.name ci && git config --global user.email ci@localhost
           $RAM_TMP cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . --extract-to . --extract-overwrite --config-file scripts/nextest.toml --no-tests fail --test-threads "${NUNCHIRO_MAC_TEST_THREADS:-num-cpus}"
+      - name: First failures of the tests that may run again
+        if: ${{ !cancelled() && runner.environment == 'self-hosted' }}
+        run: python3 -B .github/scripts/first-failures.py
       - name: mac-done # the watcher (.github/scripts/mac-watch.sh) reads this step's name: do not rename
         if: runner.environment == 'self-hosted'
         run: 'true'
@@ -366,6 +369,9 @@ jobs:
         run: >-
           cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . --extract-to . --extract-overwrite
           --config-file scripts/nextest.toml --no-tests fail --test-threads 4 --partition hash:${{ matrix.partition }}/2
+      - name: First failures of the tests that may run again
+        if: ${{ !cancelled() }}
+        run: python3 -B .github/scripts/first-failures.py
 
   # Pull requests and merge-queue runs skip the app check when no app input changed (scripts/check-app.sh APP_INPUTS),
   # the Rust and web jobs when only safe docs changed (scripts/docs-only.sh), and the Rust jobs when only window code

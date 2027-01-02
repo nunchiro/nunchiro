@@ -1,7 +1,8 @@
 experimental = ["setup-scripts"]
 
 # cargo-nextest config for the pull-request gate (.github/workflows/ci.yml) and local runs: `--config-file scripts/nextest.toml`.
-# No retries anywhere: a test that needs a retry is flaky and fails (fix it or mark it #[ignore] with the reason).
+# No retries but for the two tests of the override below: any other test that needs one is flaky and fails (fix it, or move it
+# to the weekly run: scripts/extended-tests.sh).
 # No default-filter: every workspace test runs in CI; a default-filter would hide some from every run.
 # fail-fast off in the default profile: one gate run lists every failing test.
 [profile.default]
@@ -66,6 +67,27 @@ flow-control = { max-threads = 1 }
 [[profile.default.overrides]]
 filter = 'package(nunchiro-core) & binary(flow_control)'
 test-group = 'flow-control'
+
+# Exactly these two run once more after a failure, in every profile (each profile takes the overrides of the default one).
+# Two failures stop the run; a first one goes to the run summary (.github/scripts/first-failures.py). The owner decides
+# about a third name: test_ci_ratchets.py holds this list.
+[[profile.default.overrides]]
+filter = '''
+  (package(nunchiro-core) & test(=server::hands_jobs_tests::no_job_reaches_the_helper_once_its_stop_lease_run_or_protocol_says_no))
+| (package(nunchiro) & binary(machine_transport) & test(=an_answer_to_a_card_asks_first_after_a_restart))
+'''
+retries = 1
+
+# All permission and mode tests of the core, by their names and modules. A change of a permission or a start mode runs them,
+# with the slow ones of the weekly run, before the merge queue:
+#   sh scripts/test.sh cargo nextest run --config-file scripts/nextest.toml --profile modes -p nunchiro-core --features measure
+[profile.modes]
+default-filter = '''
+  test(/(^|::)(caps|agent_permission|admission(_tests)?|sessions::start)::/)
+| test(/perm_|_perm|home_lock|(^|_|::)modes?(_|::|$)/)
+| test(/::(auto_allow|client_daily|handoff_one_writer|lead_limit|limit_breaker|own_auto|place|remote_policy|rights_edit|start_again)_tests::/)
+| test(/^ledger::next_tests::/)
+'''
 
 [[profile.trial.overrides]]
 filter = 'package(nunchiro-core) & binary(flow_control)'

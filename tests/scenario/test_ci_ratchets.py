@@ -318,12 +318,15 @@ class Wired(unittest.TestCase):
         # the build's steps, then on the MacBook only: both partitions from the archive that job just built, in its own
         # work folder, by the hosted test command without the partition
         steps = self.steps(self.job("rust-build"))
-        up, mac_tests, done = steps[-3:]
+        up, mac_tests, first, done = steps[-4:]
         self.assertTrue(up.startswith("uses: actions/upload-artifact@"))
         self.assertTrue(done.startswith("name: mac-done"))
+        for step in (first, self.steps(self.job("rust-test"))[-1]):  # also after a red test step
+            self.assertIn("!cancelled()", step)
+            self.assertIn("run: python3 -B .github/scripts/first-failures.py", step)
         self.assertTrue(mac_tests.startswith("name: cargo nextest run (both partitions, on the MacBook)\n"
                                              "        if: runner.environment == 'self-hosted'\n"))
-        hosted = "\n".join(l for l in self.steps(self.job("rust-test"))[-1].splitlines() if not l.startswith("  #")) + "\n"
+        hosted = "\n".join(l for l in self.steps(self.job("rust-test"))[-2].splitlines() if not l.startswith("  #")) + "\n"
         command = " ".join(hosted.split("run: >-\n", 1)[1].split())
         self.assertTrue(command.endswith(" --test-threads 4 --partition hash:${{ matrix.partition }}/2"))
         expected_mac = command.replace(
@@ -825,8 +828,8 @@ class Wired(unittest.TestCase):
 
     def test_only_the_macbook_rust_job_stops_at_its_first_failure(self):
         import tomllib
-        mac = self.steps(self.job("rust-build"))[-2]
-        hosted = self.steps(self.job("rust-test"))[-1]
+        mac = self.steps(self.job("rust-build"))[-3]
+        hosted = self.steps(self.job("rust-test"))[-2]
         self.assertIn("\n          NEXTEST_PROFILE: mac", mac)
         self.assertNotIn("NEXTEST_PROFILE", hosted)
         conf = tomllib.loads((ROOT / "scripts/nextest.toml").read_text())
@@ -838,7 +841,7 @@ class Wired(unittest.TestCase):
 
     def test_the_ram_disk_is_off_in_the_queue_until_its_variable_says_on(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        mac = self.steps(self.job("rust-build"))[-2]
+        mac = self.steps(self.job("rust-build"))[-3]
         self.assertIn("\n          RAM_TMP: ${{ vars.QUEUE_MAC_RAM_TMP == 'on' && 'python3 -B scripts/ram-tmp.py' || '' }}", mac)
         code = "\n".join(l for l in ci.splitlines() if not l.lstrip().startswith("#"))
         self.assertEqual((code.count("ram-tmp"), code.count("RAM_TMP")), (1, 3), "in this one step only, never on a hosted runner")
@@ -846,6 +849,35 @@ class Wired(unittest.TestCase):
             out = subprocess.run(["bash", "-ec", '$RAM_TMP cargo nextest "a b"'], capture_output=True, text=True,
                                  env={"PATH": "/usr/bin:/bin", "RAM_TMP": word, "BASH_FUNC_cargo%%": '() { echo "$1:$2"; }'}).stdout
             self.assertEqual(out, "nextest:a b\n" if not word else "<cargo><nextest><a b>")
+
+    def test_exactly_two_tests_run_once_more_after_a_failure(self):
+        # A third name needs the owner's yes, and a change of this test that a reader sees.
+        import tomllib
+        conf = tomllib.loads((ROOT / "scripts/nextest.toml").read_text())
+        rules = [o for p in conf["profile"].values() for o in p.get("overrides", []) if "retries" in o or "flaky-result" in o]
+        self.assertEqual([p.get("retries", 0) for p in conf["profile"].values()], [0] * len(conf["profile"]))
+        self.assertEqual([(o["retries"], " ".join(o["filter"].split())) for o in rules], [(1, (
+            "(package(nunchiro-core) & test(=server::hands_jobs_tests::no_job_reaches_the_helper_once_its_stop_lease_run_or_protocol_says_no))"
+            " | (package(nunchiro) & binary(machine_transport) & test(=an_answer_to_a_card_asks_first_after_a_restart))"))])
+        for file, name in (("nunchiro-core/src/server/hands_jobs_tests.rs", "no_job_reaches_the_helper_once_its_stop_lease_run_or_protocol_says_no"),
+                           ("nunchiro/tests/machine_transport.rs", "an_answer_to_a_card_asks_first_after_a_restart")):
+            self.assertIn(f"fn {name}(", (ROOT / "crates" / file).read_text(), "renamed or gone: correct the override")
+        self.assertNotRegex((ROOT / ".github/workflows/ci.yml").read_text(), r"NEXTEST_RETRIES|nextest run[^\n]*--retries")
+
+    def test_the_modes_profile_holds_each_file_about_modes(self):
+        import tomllib
+        words = tomllib.loads((ROOT / "scripts/nextest.toml").read_text())["profile"]["modes"]["default-filter"]
+        words = re.compile("|".join(re.findall(r"test\(/(.*)/\)", words)))
+        core, left = ROOT / "crates/nunchiro-core", []
+        for f in [*core.glob("src/**/*.rs"), *core.glob("tests/*.rs")]:
+            text = f.read_text()
+            module = "::".join(p for p in f.relative_to(core).with_suffix("").parts[1:] if p != "mod")
+            names = [f"{module}::{n}" for n in re.findall(r"#\[test\]\s+fn (\w+)", text)]
+            about = len(re.findall(r"PermMode|Canonical|FullAccess|bypassPermissions|start_mode|now_lower", text))
+            # sessions/tests.rs holds tests of everything: its mode tests are found by their own names.
+            if about >= 8 and module != "sessions::tests" and not all(map(words.search, names)):
+                left.append(module)
+        self.assertEqual(left, [], "add the module to [profile.modes] in scripts/nextest.toml")
 
     def test_the_tests_that_need_the_real_disk_get_it(self):
         import tomllib

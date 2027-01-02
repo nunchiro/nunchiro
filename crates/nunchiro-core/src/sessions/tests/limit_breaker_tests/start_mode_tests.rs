@@ -1956,6 +1956,28 @@ fn a_conversation_in_plan_goes_on_in_plan() {
                 }
             }
         }
+    } // Two projects can use the same ACP agent and conversation id: only the run of this project counts.
+    let t = with_acp();
+    let kind = AgentKind::Acp;
+    t.ran("old", kind, None, Some(1));
+    t.ran("other", kind, None, Some(2));
+    t.stores(kind, FullAccess);
+    for (here, there) in [("plan", "request-review"), ("request-review", "plan")] {
+        {
+            let mut core = t.core();
+            for (id, mode) in [("old", here), ("other", there)] {
+                core.entries.get_mut(id).unwrap().meta.ran_mode = Some(mode.into());
+            }
+            core.entries.get_mut("other").unwrap().meta.project = t.home.join("other");
+        }
+        let start = StartSession {
+            permission_mode: Some(M::Auto.into()),
+            ..t.talk(kind)
+        };
+        let launch = t.core().launch(start).owner_start().prepare().unwrap();
+        let words = launch.settled(&t.core(), &launch.start.args).0;
+        let ran = words.ran_mode.as_deref();
+        assert_eq!(ran == Some("plan"), here == "plan", "{ran:?}, {there}");
     }
 }
 

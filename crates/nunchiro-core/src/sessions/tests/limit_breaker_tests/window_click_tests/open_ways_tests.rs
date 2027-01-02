@@ -299,7 +299,8 @@ fn each_way_begins_in_the_same_mode_with_each_agent() {
     each_agent(&rows, |row| row.0, |place, row| place.holds(row));
 }
 
-/// The user hands a Claude chat in Plan to another agent, which starts in Plan too, whatever the setting is.
+/// The user hands a Claude chat in Plan to another agent, which starts in Plan too, whatever the setting is. A Codex
+/// session of the same work that runs and may write does not get it.
 #[test]
 fn a_hand_off_of_a_chat_in_plan_starts_in_plan() {
     let check = |place: &Place, setting| {
@@ -309,6 +310,20 @@ fn a_hand_off_of_a_chat_in_plan_starts_in_plan() {
         }
         let giver = Place::of(t, AgentKind::Claude, "", false).runs(Ask, 1);
         t.shows(&giver, Some("plan"));
+        if kind == AgentKind::Codex {
+            let runs = place.runs(Ask, 2);
+            for id in [&giver, &runs] {
+                let mut core = t.core();
+                let meta = &mut core.entries.get_mut(id).unwrap().meta;
+                meta.conversation = Some("work".into());
+            }
+            let why = place.goes(HandOff, &giver, setting).unwrap_err();
+            assert!(why.contains("broader permissions"), "{why}");
+            assert!(t.live(&runs));
+            let mut core = t.core();
+            let meta = &mut core.entries.get_mut(&runs).unwrap().meta;
+            meta.conversation = None;
+        }
         let id = place.goes(HandOff, &giver, setting).unwrap().id;
         if kind == AgentKind::Acp {
             place.settles(&id);

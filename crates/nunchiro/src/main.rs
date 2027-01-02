@@ -136,6 +136,23 @@ fn dispatch_early(home: &Path, args: &[String]) -> Option<Result<(), String>> {
         Some("life") => Some(life::run(home, &args[1..])),
         Some("hands") => Some(hands::run(home, &args[1..])),
         Some("hold") => Some(nunchiro_core::holder::main(home, &args[1..])),
+        Some("store") if args.get(1).is_some_and(|a| a == "restore") => {
+            let number = args.get(2).and_then(|n| n.parse().ok());
+            Some(match (number, args.len()) {
+                (Some(number), 3) => {
+                    nunchiro_core::database::restore(home, number).map(|done| println!("{done}"))
+                }
+                _ => Err("usage: nunchiro store restore <number>".into()),
+            })
+        }
+        Some("store") => Some(
+            nunchiro_core::database::move_home(home, args[1..].join(" ").as_str()).map(|counts| {
+                for (what, n) in counts {
+                    println!("{n:>9} {what}");
+                }
+                println!("equal to the files");
+            }),
+        ),
         Some(v @ ("export" | "import")) => Some(export::run(home, v, &args[1..])),
         _ => None,
     }
@@ -690,7 +707,7 @@ fn update_core(home: &Path, build: Option<&str>, me: &Path) -> Result<&'static s
     ensure_core(home)?;
     // Ticket 1024: read as every other reader of the record does (1 MiB at most, a regular file only). One that is
     // not read names no older core, so nothing is replaced.
-    let record = home.join("core.start.json");
+    let record = nunchiro_core::database::record_path(home);
     let started = match nunchiro_core::start_secrets::read_record(&record) {
         Some(bytes) => {
             serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", record.display()))?
@@ -1014,7 +1031,7 @@ fn loader_var(name: &str) -> bool {
 }
 fn recorded_start(home: &Path) -> Option<Start> {
     let v: serde_json::Value = serde_json::from_slice(&nunchiro_core::start_secrets::read_record(
-        &home.join("core.start.json"),
+        &nunchiro_core::database::record_path(home),
     )?)
     .ok()?;
     let mut start = Start {

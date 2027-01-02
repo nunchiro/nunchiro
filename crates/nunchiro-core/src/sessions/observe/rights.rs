@@ -44,7 +44,7 @@ fn edit(s: &mut Sessions, id: &str, ask: &Value) -> Response {
     };
     let mode = ask["permission_mode"].as_str().unwrap_or_default();
     let reads = s.launched_read_only(id)
-        || crate::ledger::Ledger::open(&s.home).seats_read_only(&[id.to_string()]);
+        || crate::ledger::Ledger::open(&s.home).seats_read_only(&[id.to_string()])?;
     let entry = s.entry(id)?;
     let seen = &entry.observer;
     let footer = permission_mode(&seen.screen.text(), entry.meta.kind).filter(|_| !seen.behind);

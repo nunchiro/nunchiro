@@ -379,6 +379,10 @@ fn archive_snapshot_stops_at_original_length_and_releases_locks() {
     writeln!(f, "{}", json!({"id":"t1","created":10,"v":2})).unwrap();
     assert_eq!(snapshot.show()["state"], "dropped");
     assert_eq!(shown(&path)["state"], "unknown");
+    assert!(shown(&path)["repair_error"].is_null());
+    writeln!(f, "not json").unwrap();
+    let warning = shown(&path)["repair_error"].to_string();
+    assert!(warning.contains("1 line cannot be read"), "{warning}");
 }
 
 #[test]

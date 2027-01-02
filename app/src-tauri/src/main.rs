@@ -360,7 +360,9 @@ fn refusal(home: &Result<PathBuf, String>, own: Option<&Path>) -> Option<String>
 /// same bundle path is this app's (the owner's install, then update). An unknown executable is refused.
 fn foreign_core(home: &Path, own: &Path) -> Option<String> {
     std::os::unix::net::UnixStream::connect(home.join("core.sock")).ok()?;
+    // A home with the task database has a folder in its place, which keeps an older app out.
     let started: serde_json::Value = std::fs::read(home.join("core.start.json"))
+        .or_else(|_| std::fs::read(home.join("core.v2.start.json")))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();

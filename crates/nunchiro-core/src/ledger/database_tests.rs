@@ -322,7 +322,9 @@ fn a_password_in_an_address_reaches_no_table() {
         at: 2,
         lead: false,
     };
-    ledger.review_shown(&task, review).unwrap();
+    // Past the check of the code: this folder has no Git.
+    let verdict = ledger.record_verdict(&task.id, review, None, task.seq);
+    verdict.unwrap();
     ledger
         .make(&home, None, raw, &[raw.to_string()], false, 3)
         .unwrap();

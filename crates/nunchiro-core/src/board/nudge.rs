@@ -95,7 +95,11 @@ impl Nudge {
         let Ok(_serial) = serial.lock() else {
             return;
         };
-        if board_stamp(home) != self.saved || self.before.save(home).is_err() {
+        // Two stamps that could not be read are equal and prove nothing.
+        if self.saved.is_none()
+            || board_stamp(home) != self.saved
+            || self.before.save(home).is_err()
+        {
             return;
         }
         if let Some(turn) = TURNS
@@ -227,14 +231,16 @@ fn send<T>(
     arrived: Instant,
     serial: &Mutex<T>,
 ) -> Sent {
-    let stamp = board_stamp(home);
+    let Some(stamp) = board_stamp(home) else {
+        return Sent::No; // the card of a nudge is in the file
+    };
     let Some((before, disk, line)) = prepare(home, sessions, me, id, moved) else {
         return Sent::No;
     };
     let Ok(_serial) = serial.lock() else {
         return Sent::Later;
     };
-    if arrived.elapsed() > BUDGET || board_stamp(home) != stamp {
+    if arrived.elapsed() > BUDGET || board_stamp(home) != Some(stamp) {
         return Sent::Later;
     }
     match disk.save(home) {
@@ -290,9 +296,7 @@ fn prepare(
 
 /// board.json's stamp; none when it is missing or cannot be read (then any later change is still a change).
 fn board_stamp(home: &Path) -> Option<persistence::Stamp> {
-    std::fs::symlink_metadata(home.join("board.json"))
-        .ok()
-        .map(|meta| persistence::Stamp::of(&meta))
+    persistence::Stamp::now(home).ok().flatten()
 }
 
 /// True only for a nudge output: exactly `{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
@@ -361,5 +365,27 @@ fn seam(home: &Path) {
     let until = Instant::now() + Duration::from_secs(3);
     while home.join("nudge-park").exists() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Without a stamp of its own write, an unsent nudge cannot tell whether the Board changed since.
+    #[test]
+    fn an_unsent_nudge_without_its_stamp_writes_nothing() {
+        let home =
+            std::env::temp_dir().join(format!("nunchiro-nudge-stamp-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let nudge = super::Nudge {
+            output: serde_json::Value::Null,
+            key: (home.clone(), "me".into()),
+            card: ("card".into(), 1),
+            before: Box::default(),
+            saved: None,
+        };
+        nudge.unsent(&home, &std::sync::Mutex::new(()));
+        let wrote = home.join("board.json").exists();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(!wrote);
     }
 }

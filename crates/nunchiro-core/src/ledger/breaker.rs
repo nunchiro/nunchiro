@@ -196,7 +196,7 @@ impl Ledger {
         &self,
         seat_id: &str,
     ) -> Result<(bool, Option<Task>), String> {
-        let Some(task) = self.of_seat(seat_id).filter(|t| t.closed.is_none()) else {
+        let Some(task) = self.standing(seat_id)? else {
             return Ok((false, None));
         };
         let opened = self.record_breaker_failure(&task.id, seat_id, Some(seat_id))?;
@@ -210,7 +210,7 @@ impl Ledger {
 
     /// Resets `seat_id`'s lineage streak after a completed turn (fast-path: zero writes when clean).
     pub fn record_breaker_turn(&self, seat_id: &str) -> Result<bool, String> {
-        let Some(task) = self.of_seat(seat_id).filter(|t| t.closed.is_none()) else {
+        let Some(task) = self.standing(seat_id)? else {
             return Ok(false);
         };
         if (task.watch.breaker == 0 && !task.watch.breaker_failover_used) || task.watch.breaker_open

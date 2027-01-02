@@ -1,0 +1,234 @@
+use super::{import::home as old_home, put};
+use crate::{OldFiles, home::*};
+use std::{
+    collections::BTreeMap,
+    fs,
+    os::unix::process::ExitStatusExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+const STEPS: [&str; 9] = [
+    "marked", "imported", "checked", "named", "lock", "link", "record", "folder", "moved",
+];
+/// Ends this process with signal 9 when the stop test asked for it here.
+pub(crate) fn step(name: &str) {
+    if std::env::var("STORE_STOP").is_ok_and(|at| at == name) {
+        unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+        // The signal can come a moment later.
+        loop {
+            std::thread::park();
+        }
+    }
+}
+/// A home as an app from before the database leaves it.
+fn home(dir: &Path) -> OldFiles {
+    let from = old_home(dir);
+    fs::write(from.home.join("core.lock"), "").unwrap();
+    fs::write(from.home.join("core.start.json"), "{}").unwrap();
+    from
+}
+/// The names and a digest of each file, so that a failure names only what changed.
+fn files(home: &Path) -> BTreeMap<PathBuf, u64> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let folders = [home.into(), home.join("roads"), home.join("packages")];
+    let all = folders.iter().flat_map(|f| fs::read_dir(f).unwrap());
+    let all = all.map(|e| e.unwrap().path()).filter(|p| p.is_file());
+    all.map(|p| {
+        let mut digest = DefaultHasher::new();
+        fs::read(&p).unwrap().hash(&mut digest);
+        (p, digest.finish())
+    })
+    .collect()
+}
+/// What an older app does first: its lock without a link, then its start record. True: it would go on.
+fn an_older_app_starts(home: &Path) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut lock = fs::OpenOptions::new();
+    let lock = lock.create(true).truncate(false).write(true);
+    let lock = lock
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(home.join("core.lock"));
+    let side = home.join("record.tmp");
+    fs::write(&side, "{}").unwrap();
+    let record = fs::rename(&side, home.join("core.start.json"));
+    let _ = fs::remove_file(side);
+    lock.is_ok() && record.is_ok()
+}
+fn moved(dir: &Path) -> OldFiles {
+    let from = home(dir);
+    assert_eq!(prepare(&from, "store-1"), finish(&from));
+    from
+}
+
+#[test]
+fn a_moved_home_opens_its_database_and_keeps_an_older_app_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let from = home(dir.path());
+    let (home, before) = (&from.home, files(&from.home));
+    assert!(start(home).unwrap().is_none());
+    assert_eq!(files(home), before, "a home of today is not touched");
+    assert!(finish(&from).is_err(), "nothing is prepared");
+
+    let counts = prepare(&from, "store-1").unwrap();
+    assert_eq!(counts["records task"], 3);
+    assert_eq!(finish(&from), Ok(counts));
+    let (mut left, mut after) = (before.clone(), files(home));
+    left.remove(&home.join("core.start.json"));
+    after.retain(|path, _| left.contains_key(path));
+    assert_eq!(after, left, "the old files stay");
+    assert!(!an_older_app_starts(home));
+    // A copy that follows links makes a plain lock of it.
+    let plain = dir.path().join("plain");
+    let copied = Command::new("cp").arg("-RL").args([home, &plain]).status();
+    assert!(copied.unwrap().success() && !an_older_app_starts(&plain));
+    for home in [home, &plain] {
+        let store = start(home).unwrap().unwrap();
+        assert!(
+            fs::symlink_metadata(home.join("core.lock"))
+                .unwrap()
+                .is_symlink()
+        );
+        put(&store, "t9", "new").unwrap();
+    }
+    assert!(prepare(&from, "store-2").is_err(), "a second move");
+    assert!(
+        start(home)
+            .unwrap()
+            .unwrap()
+            .read()
+            .get("task", "t9")
+            .is_some()
+    );
+    assert_eq!(record_path(home), home.join("core.v2.start.json"));
+}
+
+/// Each wrong state stops the start, and every file stays as it is.
+#[test]
+fn a_start_refuses_what_it_does_not_know() {
+    type Break = fn(&Path);
+    let cases: [(&str, Break); 8] = [
+        ("store.state is missing", |h| {
+            fs::remove_file(h.join("store.state")).unwrap()
+        }),
+        ("store.state is missing", |h| {
+            for name in ["store.state", "nunchiro.db"] {
+                fs::remove_file(h.join(name)).unwrap();
+            }
+        }),
+        ("store.state cannot be read", |h| {
+            fs::write(h.join("store.state"), "{").unwrap()
+        }),
+        ("another version", |h| {
+            edit(h, "\"schema\":1", "\"schema\":2")
+        }),
+        ("not the one that was used last", |h| {
+            edit(h, "store-1", "store-2")
+        }),
+        ("was saved already", |h| {
+            let n = start(h).unwrap().unwrap().read().n;
+            known_head(h, n + 1).unwrap()
+        }),
+        ("no task database", |h| {
+            fs::write(h.join("nunchiro.db"), [7; 9000]).unwrap()
+        }),
+        ("cannot be read", |h| {
+            fs::remove_file(h.join("nunchiro.db")).unwrap()
+        }),
+    ];
+    for (i, (says, broken)) in cases.into_iter().enumerate() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = moved(dir.path()).home;
+        let store = start(&home).unwrap().unwrap();
+        put(&store, "t9", "new").unwrap();
+        drop(store);
+        broken(&home);
+        let before = files(&home);
+        let e = start(&home).err().unwrap();
+        assert!(e.contains(says), "case {i}: {e}");
+        assert_eq!(files(&home), before, "case {i}");
+        assert!(!an_older_app_starts(&home), "case {i}");
+    }
+}
+fn edit(home: &Path, from: &str, to: &str) {
+    let path = home.join("store.state");
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from));
+    fs::write(path, text.replace(from, to)).unwrap();
+}
+
+#[test]
+fn the_known_number_only_rises() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = moved(dir.path()).home;
+    let store = start(&home).unwrap().unwrap();
+    for key in ["a", "b", "c"] {
+        put(&store, key, "x").unwrap();
+    }
+    let last = store.read().n;
+    drop(store);
+    for n in [last, 1] {
+        known_head(&home, n).unwrap();
+        assert!(
+            fs::read_to_string(home.join("store.state"))
+                .unwrap()
+                .contains(&format!("\"head\":{last},"))
+        );
+    }
+    assert!(start(&home).unwrap().is_some());
+}
+
+/// A stop at each place of the move, three times: the next start uses either the files as they were or the whole database.
+#[test]
+fn a_stop_leaves_the_files_or_the_whole_database() {
+    for at in STEPS.iter().cycle().take(STEPS.len() * 3) {
+        let dir = tempfile::tempdir().unwrap();
+        let from = home(dir.path());
+        let before = files(&from.home);
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::home::the_process_that_is_stopped",
+                "--ignored",
+            ])
+            .env("STORE_STOP", at)
+            .env("STORE_DIR", dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            child.status.signal(),
+            Some(libc::SIGKILL),
+            "{at}: {child:?}"
+        );
+        let lock = lock_path(&from.home);
+        assert!(lock.is_file(), "{at}");
+        let store = start(&from.home).unwrap();
+        assert_eq!(store.is_some(), *at == "moved", "{at}");
+        if let Some(store) = store {
+            assert_eq!(store.read().get("task", "t1").unwrap().n, 0);
+            put(&store, "t9", "new").unwrap();
+            assert!(!an_older_app_starts(&from.home), "{at}");
+        } else {
+            assert_eq!(files(&from.home), before, "{at}");
+            assert!(an_older_app_starts(&from.home), "{at}");
+            assert_eq!(
+                prepare(&from, "store-1"),
+                finish(&from),
+                "{at}: a second try"
+            );
+        }
+        assert!(!from.home.join("store.moving").exists(), "{at}");
+    }
+}
+#[test]
+#[ignore = "only the stop test runs it, in a process of its own"]
+fn the_process_that_is_stopped() {
+    let Some(dir) = std::env::var_os("STORE_DIR") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    // The files stand there already; writing them again gives the same bytes.
+    let from = home(&dir);
+    prepare(&from, "store-1").unwrap();
+    finish(&from).unwrap();
+}

@@ -95,6 +95,11 @@ pub(super) const PROTECTED_HOME_FILES: &[&str] = &[
     "accounts.json",
     "accounts.toml",
     "queue.json",
+    "nunchiro.db",
+    "nunchiro.db-wal",
+    "nunchiro.db.lock",
+    "store.state",
+    "store.moving",
 ];
 
 /// Sensitive core files directly under `<home>` explicitly denied for reads in every Daily Lock profile.

@@ -28,7 +28,7 @@ pub(super) fn record_start(home: &Path) -> Result<(), String> {
     // and item stay for a start that can, and nothing here replaces or deletes them.
     let unread = std::env::var_os(crate::start_secrets::UNREAD).is_some();
     let earlier: Option<serde_json::Value> = unread
-        .then(|| crate::start_secrets::read_record(&home.join("core.start.json")))
+        .then(|| crate::start_secrets::read_record(&crate::database::record_path(home)))
         .flatten()
         .and_then(|b| serde_json::from_slice(&b).ok());
     let kept: Vec<String> = earlier
@@ -71,7 +71,7 @@ pub(super) fn record_start(home: &Path) -> Result<(), String> {
         &serde_json::json!({"exe": exe, "env": env, "secrets": names, "build": build, "commit": COMMIT.get(), "secrets_gen": generation}),
     )
     .map_err(|e| e.to_string())?;
-    store::atomic_write(&home.join("core.start.json"), &bytes)?;
+    store::atomic_write(&crate::database::record_path(home), &bytes)?;
     // Off the start path: a locked keychain may wait on a dialog. Without secrets, an earlier start's item goes.
     // Ticket 1033: a temp (test) home writes no item to the login keychain, only to one `NUNCHIRO_KEYCHAIN` names.
     if let Some(keychain) = crate::start_secrets::keychain(|k| std::env::var(k).ok())

@@ -519,8 +519,8 @@ fn run(
     stamp_done(&mut disk, sessions);
     if disk != old {
         disk.save(home)?;
-        items::with_tasks(home, &mut disk, sessions)?;
     }
+    items::with_tasks(home, &mut disk, sessions)?;
     Ok((disk, reset))
 }
 

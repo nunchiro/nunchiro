@@ -401,7 +401,7 @@ fn sync_manual_to_ledger(
     })
 }
 
-/// With the task database a new card gets its task in its own save, so a request that is answered has both.
+/// With the task database a card without a task gets one in the save of the request that read the Board.
 pub(super) fn with_tasks(
     home: &Path,
     disk: &mut persistence::Disk,
@@ -660,7 +660,10 @@ pub(super) fn project(
     if !items_enabled(home) {
         return Ok(empty_projection());
     }
-    if sync_manual_to_ledger(home, disk, sessions, tasks).unwrap_or(false) {
+    // With the task database `with_tasks` did it, in the save that read the Board. Here the Board can be an old one.
+    if crate::database::of(home)?.is_none()
+        && sync_manual_to_ledger(home, disk, sessions, tasks).unwrap_or(false)
+    {
         *tasks = Ledger::open(home).list()?;
     }
     let (proj, stale_pins) = project_cards(home, disk, sessions, tasks, merging.unwrap_or(&[]));

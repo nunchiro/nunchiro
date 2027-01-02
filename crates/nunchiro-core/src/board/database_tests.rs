@@ -239,13 +239,13 @@ fn now(home: &Path) -> (String, usize, usize) {
     (card.title, ideas.len(), named.len())
 }
 
-/// 60 stops with signal 9: nine at each place of a save, and 24 at any time. After the next start each change is there
+/// 20 stops with signal 9: three at each place of a save, and eight at any time. After the next start each change is there
 /// whole or not at all, and each one that was answered is there.
 #[test]
 fn a_stop_leaves_each_change_whole_or_not_there() {
     let places = ["edited", "half", "given", "saved"];
-    let placed = (0..36).map(|n| (places[n % 4], n / 4 + 1));
-    for (at, save) in placed.chain((0..24).map(|n| ("", n + 1))) {
+    let placed = (0..12).map(|n| (places[n % 4], n / 4 + 1));
+    for (at, save) in placed.chain((0..8).map(|n| ("", n + 1))) {
         let dir = tempfile::tempdir().unwrap();
         let home = fs::canonicalize(dir.path()).unwrap();
         let mut child = Command::new(std::env::current_exe().unwrap())

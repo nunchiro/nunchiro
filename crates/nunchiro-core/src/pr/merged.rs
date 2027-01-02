@@ -3,6 +3,7 @@
 //! stays in memory and makes no repository known to `pr_live`, so it allows no merge and adds nothing to the PR list.
 use crate::pr_live;
 use serde::Deserialize;
+use serde_json::Value;
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex, MutexGuard},
@@ -50,7 +51,10 @@ pub(crate) fn ask(repo: &str) {
     std::thread::spawn(move || {
         let answer = pr_live::run_gh(&argv(&repo), TIMEOUT).and_then(|out| parse(&repo, &out));
         match answer {
-            Ok(heads) => kept().entry(repo).or_default().heads = heads,
+            Ok((heads, merges)) => {
+                kept().entry(repo).or_default().heads = heads;
+                pr_live::tell_merges(merges);
+            }
             Err(e) => eprintln!("merged pull requests of {repo}: {e}"),
         }
     });
@@ -71,7 +75,7 @@ fn due(kept: &mut Answers, repo: &str, now: Instant) -> bool {
 /// The question names the repository; the branch is compared on this Mac (`heads`).
 fn argv(repo: &str) -> Vec<String> {
     let repo = [pr_live::HOST, "/", repo].concat();
-    let fields = "number,url,state,baseRefName,headRefOid";
+    let fields = "number,url,state,baseRefName,headRefOid,mergeCommit,mergedAt";
     [
         "pr", "list", "--repo", &repo, "--state", "merged", "--limit", "300", "--json", fields,
     ]
@@ -87,9 +91,16 @@ struct Row {
     state: String,
     base_ref_name: String,
     head_ref_oid: String,
+    merge_commit: Option<Commit>,
+    merged_at: Option<String>,
+}
+#[derive(Deserialize)]
+struct Commit {
+    oid: String,
 }
 
-fn parse(repo: &str, stdout: &[u8]) -> Result<HashMap<String, Heads>, String> {
+/// The heads by base branch, and the facts of each merge for the history.
+fn parse(repo: &str, stdout: &[u8]) -> Result<(HashMap<String, Heads>, Vec<Value>), String> {
     let rows: Vec<Row> =
         serde_json::from_slice(stdout).map_err(|_| "gh output is not a PR list")?;
     let ours = |r: &Row| {
@@ -98,12 +109,15 @@ fn parse(repo: &str, stdout: &[u8]) -> Result<HashMap<String, Heads>, String> {
             && super::head_ok(&r.head_ref_oid)
             && pr_live::clean_url(&r.url).is_some_and(|u| u.eq_ignore_ascii_case(&link))
     };
-    let mut heads: HashMap<String, Heads> = HashMap::new();
+    let (mut heads, mut merges) = (HashMap::<String, Heads>::new(), vec![]);
     for r in rows.into_iter().filter(ours) {
+        let commit = r.merge_commit.as_ref().map(|c| c.oid.as_str());
+        let facts = [Some(&*r.base_ref_name), commit, r.merged_at.as_deref()];
+        merges.push(pr_live::merge_of(repo, r.number, facts));
         let base = heads.entry(r.base_ref_name).or_default();
         base.insert(r.head_ref_oid, r.number);
     }
-    Ok(heads)
+    Ok((heads, merges))
 }
 
 #[cfg(test)]

@@ -633,8 +633,11 @@ fn model(bytes: &[u8], codex: bool) -> Option<Seen> {
     let mut lines = bytes.split(|&b| b == b'\n').rev();
     lines.find_map(|line| model_in(&serde_json::from_slice(line).ok()?, codex))
 }
-pub(crate) fn last_model(records: &[Value], codex: bool) -> Option<Seen> {
-    records.iter().rev().find_map(|v| model_in(v, codex))
+/// Each model that the records name, in their order, and the same one in a row once.
+pub(crate) fn models(records: &[Value], codex: bool) -> Vec<Seen> {
+    let mut all: Vec<Seen> = records.iter().filter_map(|v| model_in(v, codex)).collect();
+    all.dedup();
+    all
 }
 fn model_in(v: &Value, codex: bool) -> Option<Seen> {
     let (m, e) = if codex {

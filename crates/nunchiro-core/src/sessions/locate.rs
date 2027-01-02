@@ -79,7 +79,11 @@ pub fn serve(registry: &Mutex<Sessions>, from: &str, to: &str) -> Response {
 /// What a file holds; `None`: there is no file.
 type Held = Option<Vec<u8>>;
 /// Files as they were before the edit, and as the edit wrote them.
-struct Before(Vec<(PathBuf, Held, Option<Held>)>);
+/// The last field: how the task database goes back.
+struct Before(
+    Vec<(PathBuf, Held, Option<Held>)>,
+    Option<crate::ledger::WayBack>,
+);
 impl Before {
     fn read(path: &Path) -> Result<Held, String> {
         // A regular file only, with sessions.json's own size cap: a link is not read through, and a FIFO planted at a
@@ -107,6 +111,9 @@ impl Before {
     /// Every file that still holds what the edit wrote is as it was again. One that cannot be put back, or that another
     /// writer changed since, is logged.
     fn back(self) {
+        if let Some(Err(e)) = self.1.map(|back| back()) {
+            eprintln!("locate: the tasks were not put back: {e}");
+        }
         for (path, old, own) in self.0 {
             let put = match old {
                 now if Self::read(&path).is_ok_and(|held| held == now) => Ok(()),
@@ -159,11 +166,14 @@ impl Sessions {
         // From before the first copy to the end, the way back too: a proposal or an answer waits for the whole move.
         let mut notes = crate::notes::Notes::open(&home).moving()?;
         notes.check(old, new)?;
-        let mut before = Before(vec![]);
+        let mut before = Before(vec![], None);
         let icons = [old, new].map(|p| crate::projects::icon_files(&home, p));
+        // With the task database the old file is only kept: nothing is read from it or written there.
+        let files = crate::database::of(&home)?.is_none();
         for file in STORES
-            .map(|f| home.join(f))
             .into_iter()
+            .filter(|f| files || *f != "ledger.json")
+            .map(|f| home.join(f))
             .chain(icons.concat())
         {
             before.keep(file)?;
@@ -248,7 +258,7 @@ impl Sessions {
         let settings = settings_located(&home, from, to);
         let settings = before.wrote(&["settings.json"], settings)?;
         let ledger = crate::ledger::Ledger::open(&home).locate(from, to);
-        before.wrote(&["ledger.json"], ledger)?;
+        before.1 = before.wrote(&["ledger.json"], ledger)?;
         let answers = task_answers::locate(&home, from, to);
         before.wrote(&["task-answers.json"], answers)?;
         notes.go(from, to)?;

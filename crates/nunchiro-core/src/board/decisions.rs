@@ -193,15 +193,25 @@ fn prune(home: &Path, disk: &mut Disk) -> bool {
                 .is_some_and(|b| b.iter().find(|d| d.name == name) != now)
     };
     let count = disk.resolved.len();
-    disk.resolved.retain(|identity, _| {
+    let stays = |identity: &String, _: &mut u64| {
         identity
             .strip_prefix("integration:")
             .and_then(|rest| rest.split_once(':'))
             .is_none_or(|(name, _)| !gone(name))
-    });
+    };
+    disk.resolved.retain(stays);
     let dropped = count - disk.resolved.len();
     if dropped > 0 {
-        match disk.save(home) {
+        let saved = crate::ledger::together(home, || {
+            if crate::database::of(home)?.is_none() {
+                return disk.save(home);
+            }
+            // A request can have changed the Board since it was read.
+            let mut now = Disk::load(home)?;
+            now.resolved.retain(stays);
+            now.save(home)
+        });
+        match saved {
             Ok(()) => {
                 eprintln!("board: dropped {dropped} resolutions of removed or replaced sources")
             }
@@ -275,6 +285,18 @@ fn cards<'a>(
 
 /// `board_resolve`: owner only (sessions are refused before this). Answers against the cards as they are now.
 pub fn resolve(home: &Path, sessions: &[Session], identity: &str, updated_at: u64) -> Response {
+    let (raised, resolved) =
+        crate::ledger::together(home, || answered(home, sessions, identity, updated_at))?;
+    Ok(Reply::BoardDecisions {
+        board_decisions: publish(home, raised, &resolved),
+    })
+}
+fn answered(
+    home: &Path,
+    sessions: &[Session],
+    identity: &str,
+    updated_at: u64,
+) -> Result<(Vec<Decision>, BTreeMap<String, u64>), String> {
     let mut disk = Disk::load(home)?;
     let raised = cards(home, &disk, || sessions)?;
     let card = raised
@@ -300,7 +322,5 @@ pub fn resolve(home: &Path, sessions: &[Session], identity: &str, updated_at: u6
         }
         disk.save(home)?;
     }
-    Ok(Reply::BoardDecisions {
-        board_decisions: publish(home, raised, &disk.resolved),
-    })
+    Ok((raised, disk.resolved))
 }

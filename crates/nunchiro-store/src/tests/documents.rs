@@ -178,7 +178,7 @@ fn words_and_steps_are_saved_with_their_change_or_not_at_all() {
     let all = "SELECT group_concat(row, ' ') FROM (SELECT n || ':' || save || text AS row FROM words
         UNION ALL SELECT n || ':' || save || kind || coalesce(stays, '') || coalesce(now, '') FROM change ORDER BY 1)";
     let all: String = db.query_row(all, [], |r| r.get(0)).unwrap();
-    assert_eq!(all, r#"1:1task 2:1two 3:1worker1{"model":"m"} 4:2three"#);
+    assert_eq!(all, r#"1:1task1{} 2:1two 3:1worker1{"model":"m"} 4:2three"#);
 }
 
 #[test]

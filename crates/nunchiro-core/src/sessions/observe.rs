@@ -536,8 +536,19 @@ impl Sessions {
                     .ok_or("session not found")?;
                 entry.observer.read_prompts(entry.meta.kind, &batch.records);
                 let codex = entry.meta.kind == AgentKind::Codex;
-                let ran = crate::session_context::last_model(&batch.records, codex);
-                entry.observer.ran = ran.or(entry.observer.ran.take());
+                // Each one: two switches can stand in one batch. A resumed conversation starts with the old one, and of
+                // that only the end counts.
+                let all = crate::session_context::models(&batch.records, codex);
+                let old = if job.offset == 0 {
+                    all.len().saturating_sub(1)
+                } else {
+                    0
+                };
+                for (model, effort) in all.into_iter().skip(old) {
+                    let by = effort.as_deref().or(entry.meta.effort.as_deref());
+                    crate::ledger::steps::ran(&self.home, &entry.meta.id, &model, by);
+                    entry.observer.ran = Some((model, effort));
+                }
                 self.queue
                     .transcript_batch(&entry.meta.id, batch, queue::now_ms())?;
                 self.queue.observer_error(&entry.meta.id, None)?;
@@ -722,7 +733,10 @@ impl Sessions {
         use std::hash::{Hash, Hasher};
         use std::os::unix::fs::MetadataExt;
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        for file in ["board.json", "board.toml"] {
+        let db = crate::database::of(&self.home).ok().flatten();
+        db.as_ref().map(|db| db.read().saves).hash(&mut h);
+        let files = ["board.toml", "board.json"];
+        for file in &files[..files.len() - usize::from(db.is_some())] {
             fs::symlink_metadata(self.home.join(file))
                 .ok()
                 .map(|m| {
@@ -1157,6 +1171,30 @@ fn own_home(home: &Path, meta: &crate::api::Session) -> Option<PathBuf> {
     (canary || cwd == crate::team::Team::open(home).home()).then_some(cwd)
 }
 
+/// What the app sees by itself at a request is not the request's.
+pub(super) fn look(sessions: &mut Sessions) -> Result<(), String> {
+    let _by = crate::database::save::rule("look");
+    sessions.refresh()?;
+    sessions.observe()
+}
+/// Tells the history of a start: the permission and, when the start names them, the model and the effort. An ACP agent is
+/// asked for these two afterwards (`seat_wants`), and until it reports its mode, only the mode of its start words is known.
+pub(super) fn started(sessions: &Sessions, meta: &crate::api::Session) -> crate::api::Session {
+    if meta.kind != AgentKind::Shell {
+        let asked = (meta.model.as_deref(), meta.effort.as_deref());
+        let words = meta.ran_mode.as_deref();
+        let permission = match meta.kind {
+            AgentKind::Acp => words
+                .and_then(|mode| crate::caps::canonical::from_native(meta.kind, mode))
+                .map(crate::caps::canonical::to_choice),
+            _ => start::own_mode_of(meta),
+        };
+        let permission = serde_json::json!(permission);
+        crate::ledger::steps::started(&sessions.home, &meta.id, permission, asked);
+    }
+    sessions.snapshot_session(meta)
+}
+
 /// A background agent can finish without another line in the parent transcript.
 pub(crate) struct ChildCheck {
     id: String,
@@ -1197,3 +1235,6 @@ impl ChildCheck {
             .collect()
     }
 }
+#[cfg(test)]
+#[path = "database_tests.rs"]
+mod database_tests;

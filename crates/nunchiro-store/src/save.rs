@@ -1,8 +1,9 @@
 //! One save: collect the edits in memory, count the space, write, COMMIT, publish.
 use crate::{
-    facts::{Fact, Words},
+    facts::{Fact, Mask, Words},
     schema,
     state::{Record, State},
+    steps::{self, By, Step},
 };
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use std::{
@@ -41,6 +42,8 @@ pub struct Cause {
     pub why: Option<String>,
     /// The build that saved.
     pub app: String,
+    /// For each text that this save gives to the history. The records stay as the caller wrote them.
+    pub mask: Mask,
 }
 
 /// The texts of this crate name the step and a position, never a word or a name from a record.
@@ -154,7 +157,7 @@ impl Tx<'_> {
 
 struct Plan {
     /// In the order of their numbers; none: removed.
-    changes: Vec<(Key, Option<Record>)>,
+    changes: Vec<(Key, Option<Record>, Step)>,
     /// Their numbers come after those of the changes.
     facts: Vec<Fact>,
     next: State,
@@ -162,11 +165,11 @@ struct Plan {
     space: u64,
 }
 impl Plan {
-    fn of(head: &State, tx: Tx<'_>) -> Self {
+    fn of(head: &State, tx: Tx<'_>, by: &By) -> Result<Self, String> {
         let Tx {
             mut next,
             edited,
-            facts,
+            mut facts,
             ..
         } = tx;
         next.saves += 1;
@@ -184,11 +187,22 @@ impl Plan {
                 continue;
             }
             next.n += 1;
-            space += row(old) + row(new.as_ref()) + pages(0);
+            let (step, more) = steps::of((&at.0, &at.1), old, new.as_ref(), &next, by)?;
+            facts.extend(more);
+            let texts = [&step.was, &step.now].into_iter().flatten();
+            space += row(old) + row(new.as_ref()) + pages(texts.map(String::len).sum());
             let new = new.map(|r| Record { n: next.n, ..r });
             next.set(&at.0, &at.1, new.clone());
-            changes.push((at, new));
+            changes.push((at, new, step));
         }
+        // A save with a key step stays whole.
+        let key = |f: &Fact| matches!(f, Fact::Event(..));
+        if changes.iter().any(|(.., s)| s.stays == Some(true)) || facts.iter().any(key) {
+            for (.., step) in &mut changes {
+                step.stays = step.stays.map(|_| true);
+            }
+        }
+        let facts: Vec<_> = facts.into_iter().map(|f| f.masked(by.mask)).collect();
         next.n += facts.len() as i64;
         space += facts.iter().map(|f| pages(f.bytes())).sum::<u64>();
         if next.projects != head.projects {
@@ -204,12 +218,12 @@ impl Plan {
             space += all.map(|(_, s)| pages(s.body.len())).sum::<u64>();
         }
         let space = space * FRAME;
-        Self {
+        Ok(Self {
             changes,
             facts,
             next,
             space,
-        }
+        })
     }
     fn is_empty(&self, head: &State) -> bool {
         let same = self.next.projects == head.projects && self.next.sends == head.sends;
@@ -343,6 +357,35 @@ impl Store {
     pub fn id(&self) -> &str {
         &self.id
     }
+    /// What the history says of a step that is no record, as `worker` or `merge`, oldest first.
+    pub fn steps(&self, kind: &str, key: &str) -> Result<Vec<serde_json::Value>, String> {
+        let sql = "SELECT now FROM change WHERE kind = ?1 AND key = ?2 AND was IS NULL ORDER BY n";
+        self.history(|db| {
+            let mut sql = db.prepare(sql)?;
+            let all = sql.query_map([kind, key], |r| r.get::<_, String>(0))?;
+            all.map(|now| Ok(serde_json::from_str(&now?).unwrap_or_default()))
+                .collect()
+        })
+    }
+    /// Whether exactly these words of the same writer stand there, not older than `words.at`.
+    pub fn has_words(&self, words: &Words) -> Result<bool, String> {
+        let sql =
+            "SELECT count(*) FROM words WHERE kind = ?1 AND key = ?2 AND part = ?3 AND who = ?4
+                   AND session IS ?5 AND text = ?6 AND at >= ?7 AND heard = ?8";
+        let w = words;
+        let all = params![
+            w.kind, w.key, w.part, w.who, w.session, w.text, w.at, w.heard
+        ];
+        self.history(|db| db.query_row(sql, all, |r| r.get::<_, i64>(0)))
+            .map(|n| n > 0)
+    }
+    fn history<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, String> {
+        if guard(&self.inside).thread == Some(std::thread::current().id()) {
+            return Err("the history is not read inside a save".into());
+        }
+        let writer = guard(&self.writer);
+        f(&writer.db).map_err(|e| schema::plain("the history cannot be read", &e))
+    }
     /// One complete file at a free path, synced, for a copy. The answer is its last number. Saves wait, readers do not.
     pub fn copy(&self, to: &Path) -> Result<i64, String> {
         if guard(&self.inside).thread == Some(std::thread::current().id()) {
@@ -403,7 +446,15 @@ impl Store {
         if let Some(e) = guard(&self.inside).failed.take() {
             return Err(e);
         }
-        let mut plan = Plan::of(&head, tx);
+        let at = SystemTime::now().duration_since(UNIX_EPOCH);
+        let at = at.map_or(0, |d| d.as_millis() as i64);
+        let by = By {
+            who: &cause.who,
+            at,
+            undo: cause.why.as_deref() == Some(steps::UNDO),
+            mask: cause.mask,
+        };
+        let mut plan = Plan::of(&head, tx, &by).map_err(SaveError::Refused)?;
         let (n, saves) = (plan.next.n, plan.next.saves);
         let nothing = plan.is_empty(&head);
         let done = if nothing {
@@ -411,7 +462,7 @@ impl Store {
             self.same(&writer.db, &head)
         } else {
             self.room(&writer.db, plan.space)?;
-            self.write(&mut writer.db, &head, &mut plan, cause)
+            self.write(&mut writer.db, &head, &mut plan, (cause, at))
         };
         match done {
             Ok(()) if nothing => {}
@@ -504,13 +555,11 @@ impl Store {
         db: &mut Connection,
         head: &State,
         plan: &mut Plan,
-        cause: &Cause,
+        (cause, at): (&Cause, i64),
     ) -> Result<(), Fail> {
         let t = begin(db)?;
         self.same(&t, head)?;
         plan.next.token = t.query_row("SELECT random()", [], |r| r.get(0))?;
-        let at = SystemTime::now().duration_since(UNIX_EPOCH);
-        let at = at.map_or(0, |d| d.as_millis() as i64);
         let started = match cause.started {
             Started::Button => "button",
             Started::Command => "command",
@@ -529,16 +578,16 @@ impl Store {
              place = excluded.place, project = excluded.project, body = excluded.body, n = excluded.n",
         )?;
         let mut cut = t.prepare("DELETE FROM record WHERE kind = ?1 AND key = ?2")?;
-        // Nothing says yet what a change was, so `stays` is unknown, and an unknown row is never removed.
-        let mut row = t.prepare("INSERT INTO change VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL)")?;
+        let mut row = t.prepare("INSERT INTO change VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
         let mut n = head.n;
-        for ((kind, key), record) in &plan.changes {
+        for ((kind, key), record, step) in &plan.changes {
             n += 1;
             match record {
                 Some(r) => put.execute(params![kind, key, r.place, r.project, &*r.body, n])?,
                 None => cut.execute([kind, key])?,
             };
-            row.execute(params![n, plan.next.saves, kind, key])?;
+            let Step { was, now, stays } = step;
+            row.execute(params![n, plan.next.saves, kind, key, was, now, stays])?;
         }
         for fact in &plan.facts {
             n += 1;

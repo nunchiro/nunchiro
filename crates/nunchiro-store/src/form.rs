@@ -194,6 +194,12 @@ fn paths(task: &mut Value, f: &dyn Fn(&str) -> Result<String, String>) -> Result
     for seat in seats.into_iter().flatten() {
         go(seat.get_mut("worktree"))?;
     }
+    // Here the paths are the names.
+    if let Some(Value::Object(starts)) = task.get_mut("worktree_starts") {
+        for (path, start) in std::mem::take(starts) {
+            starts.insert(f(&path)?, start);
+        }
+    }
     Ok(())
 }
 

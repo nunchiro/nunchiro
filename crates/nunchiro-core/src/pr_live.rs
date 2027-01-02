@@ -38,7 +38,7 @@ pub const MAX_REPOS: usize = 10;
 /// What the owner may pin in total (stored in settings.json).
 pub const MAX_PINNED: usize = 100;
 /// Fields asked of each PR; titles and branch names are never asked, so they cannot reach the window.
-const FIELDS: &str = "number url state isDraft reviewDecision commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}";
+const FIELDS: &str = "number url state isDraft reviewDecision mergedAt baseRefName mergeCommit{oid} commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}";
 /// The user environment `gh` keeps: PATH to find it, HOME for its config and keychain lookup, GH_CONFIG_DIR (and for
 /// glab GLAB_CONFIG_DIR) when the user moved its config there. Everything else is cleared: tokens (gh's own login is the only auth), DO_NOT_TRACK
 /// (telemetry is turned off explicitly instead), GH_HOST (tier-1 links are github.com only, pinned by `--hostname`).
@@ -61,6 +61,25 @@ pub(crate) struct PullNow {
     state: crate::ledger::PrSeen,
     checks: &'static str,
     head: String,
+}
+
+/// The facts of a merge for the history of its tasks. Each text comes from GitHub, so only a plain short one stays.
+pub(crate) fn merge_of(repo: &str, number: u64, [base, commit, at]: [Option<&str>; 3]) -> Value {
+    let known = |v: Option<&str>| v.filter(|s| s.len() <= 255).map(String::from);
+    serde_json::json!({
+        "repo": repo,
+        "number": number,
+        "base": known(base),
+        "merge_commit": known(commit),
+        "merged_at": known(at),
+    })
+}
+/// Every merge that an answer of GitHub names, when it is seen.
+pub(crate) fn tell_merges(merges: Vec<Value>) {
+    let home = LEDGER_HOME.lock().ok().and_then(|g| g.clone());
+    if let Some(home) = home {
+        crate::ledger::steps::merged(&home, merges);
+    }
 }
 
 /// `^[A-Za-z0-9._-]{1,100}$`, not `.`/`..`-shaped and not a leading `-`.
@@ -145,12 +164,17 @@ pub fn argv(owner: &str, repo: &str, numbers: &[u64]) -> Result<Vec<String>, Str
 /// `gh`'s stdout for `argv(owner, repo, numbers)`: one `Live` per PR whose fields are all known values and whose URL
 /// matches its piece; anything else is dropped. Not JSON, cut at the output cap, or no `repository`: an error.
 pub fn parse(owner: &str, repo: &str, numbers: &[u64], stdout: &[u8]) -> Result<Vec<Live>, String> {
-    let seen = read(owner, repo, numbers, stdout)?;
+    let (seen, _) = read(owner, repo, numbers, stdout)?;
     Ok(seen.into_iter().map(|(live, _)| live).collect())
 }
 
-/// `parse`, and beside each `Live` its `PullNow`: `None` when the answer names no commit.
-fn read(owner: &str, repo: &str, numbers: &[u64], stdout: &[u8]) -> Result<Vec<Seen>, String> {
+/// `parse`, and beside each `Live` its `PullNow`: `None` when the answer names no commit. Then the merges among them.
+fn read(
+    owner: &str,
+    repo: &str,
+    numbers: &[u64],
+    stdout: &[u8],
+) -> Result<(Vec<Seen>, Vec<Value>), String> {
     if stdout.len() >= crate::process::OUTPUT_CAP {
         return Err("gh output too large".into());
     }
@@ -158,7 +182,8 @@ fn read(owner: &str, repo: &str, numbers: &[u64], stdout: &[u8]) -> Result<Vec<S
     let repository = v["data"]["repository"]
         .as_object()
         .ok_or("gh output has no repository")?;
-    Ok(numbers
+    let mut merges = vec![];
+    let seen = numbers
         .iter()
         .filter_map(|&n| {
             let p = repository.get(&format!("p{n}"))?;
@@ -216,9 +241,15 @@ fn read(owner: &str, repo: &str, numbers: &[u64], stdout: &[u8]) -> Result<Vec<S
                 },
                 head: head.into(),
             });
+            if same && state == PrState::Merged {
+                let commit = &p["mergeCommit"]["oid"];
+                let facts = [&p["baseRefName"], commit, &p["mergedAt"]].map(Value::as_str);
+                merges.push(merge_of(&format!("{owner}/{repo}"), n, facts));
+            }
             same.then_some((Live { state, url }, now))
         })
-        .collect())
+        .collect();
+    Ok((seen, merges))
 }
 
 type Seen = (Live, Option<PullNow>);
@@ -262,7 +293,8 @@ impl Batch {
             Err(e) => return Outcome::Failed(e),
         };
         // A partial answer (one PR not found) still carries the others.
-        if let Ok(live) = read(&self.owner, &self.repo, &self.numbers, &out.stdout) {
+        if let Ok((live, merges)) = read(&self.owner, &self.repo, &self.numbers, &out.stdout) {
+            tell_merges(merges);
             return Outcome::Live(live);
         }
         let err = String::from_utf8_lossy(&out.stderr);
@@ -1194,12 +1226,13 @@ fn run_close_batch(
     let Ok(out) = gh_output(env, &args, limit) else {
         return BTreeMap::new();
     };
-    let Ok(live) = parse(owner, repo, numbers, &out.stdout) else {
+    let Ok((live, merges)) = read(owner, repo, numbers, &out.stdout) else {
         return BTreeMap::new();
     };
+    tell_merges(merges);
     let full_repo = format!("{owner}/{repo}");
     let mut mapped = BTreeMap::new();
-    for item in live {
+    for (item, _) in live {
         if let Some(pull) = Pull::parse(&item.url)
             && let Ok(num) = u32::try_from(pull.number)
         {

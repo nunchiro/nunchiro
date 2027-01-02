@@ -41,6 +41,9 @@ pub struct AutoRisk {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Task {
+    /// What was said in this change, whole. Never stored here: the save takes it into the history (`said`).
+    #[serde(skip)]
+    pub(crate) said: Vec<super::said::Said>,
     pub id: String,
     /// The project root, or the Home folder.
     pub place: PathBuf,
@@ -513,7 +516,7 @@ impl Ask {
             .collect()
     }
     pub(crate) fn clean(text: &str) -> String {
-        redact::redact_secrets(&Self::shown(&redact::redact_secrets(text)))
+        super::said::masked(&Self::shown(&super::said::masked(text)))
             .trim()
             .to_string()
     }

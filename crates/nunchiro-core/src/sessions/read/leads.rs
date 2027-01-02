@@ -23,11 +23,12 @@ thread_local! {
 }
 
 pub(super) fn mark(home: &Path, rows: &mut [Session]) {
-    let stamp = ["ledger.json", "team/bots.json", "team/team.json"].map(|file| {
+    let [bots, team] = ["team/bots.json", "team/team.json"].map(|file| {
         std::fs::symlink_metadata(home.join(file))
             .ok()
             .map(|m| (m.ino(), m.mtime(), m.mtime_nsec()))
     });
+    let stamp = [crate::ledger::Ledger::stamp(home), bots, team];
     ROWS.with_borrow_mut(|cache| {
         if cache.home != home || cache.stamp != stamp {
             *cache = LeadRows::read(home, stamp).unwrap_or_default();

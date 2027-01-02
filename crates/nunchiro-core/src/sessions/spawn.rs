@@ -787,7 +787,7 @@ impl Sessions {
                 eprintln!("old session log cleanup failed: {e}");
             }
         }
-        Ok(self.snapshot_session(&meta))
+        Ok(super::observe::started(self, &meta))
     }
 }
 /// When the folder probe started, and the channel its answer comes on (`Entry::probe`).

@@ -322,6 +322,7 @@ pub(crate) fn dispatch(
     request: crate::api::Request,
 ) -> crate::api::Response {
     use crate::api::Request;
+    let _by = crate::database::save::asked(caller.map(|c| c.id.as_str()));
     match request {
         Request::Task {
             operation, text, ..

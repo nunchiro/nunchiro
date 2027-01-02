@@ -311,7 +311,7 @@ impl Sessions {
                 let recorded = if yes {
                     ledger.merge_ok(task, revision, now).map(|_| ())
                 } else {
-                    ledger.merge_no(task, now)
+                    ledger.merge_refused(task, revision, &answer, now)
                 };
                 if let Err(e) = recorded {
                     let what = if yes { "yes" } else { "no" };

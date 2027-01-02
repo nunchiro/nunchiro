@@ -148,6 +148,7 @@ fn run_tick(
         let mut registry = sessions
             .lock()
             .map_err(|_| "session registry unavailable")?;
+        let _by = crate::database::save::rule("tick");
         if let Err(error) = registry.tick() {
             eprintln!("waiting observer: {error}");
         }
@@ -522,6 +523,8 @@ pub(super) fn observer_jobs(
             let mut sessions = registry.lock().ok()?;
             child.apply(&mut sessions);
         }
+        let home = registry.lock().ok()?.home().to_path_buf();
+        crate::ledger::steps::retry(&home);
         *child_check = std::time::Instant::now();
     }
     let mut sessions = registry.lock().ok()?;

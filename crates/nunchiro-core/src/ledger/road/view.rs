@@ -1,5 +1,5 @@
 //! Capture the road and live tasks together. Resolve older cards without holding locks.
-use super::{Card, GATE, Road, encode, file, idea_key, key, load, read, save, storage, store};
+use super::{Card, GATE, Plan, Road, encode, idea_key, key, read};
 use crate::ledger::{Ledger, LedgerLock, Task, archive};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,6 +11,8 @@ pub(in crate::ledger) struct View {
     detail: Option<(usize, usize)>,
     warnings: Vec<String>,
     stream: Option<std::io::Result<archive::Stream>>,
+    /// The card in detail, when its task left the list.
+    old: Option<Task>,
     created: Option<String>,
     task: Option<String>,
 }
@@ -24,7 +26,7 @@ fn idea_convert_target<'a>(words: &'a [&'a str]) -> Option<&'a str> {
 
 struct ConvertCtx<'a> {
     place: &'a Path,
-    path: &'a Path,
+    plan: &'a Plan,
     lead: Option<&'a str>,
     checkout_base: Option<String>,
 }
@@ -78,8 +80,8 @@ fn convert_idea(
         .collect();
     preview.cycle_through(&placeholder, &tasks)?;
     encode(&preview)?;
-    store::private_dir(ctx.path.parent().unwrap())?;
-    if load(ctx.path)?.as_ref().map(|(b, _)| b.as_slice()) != old {
+    ctx.plan.ready()?;
+    if !ctx.plan.is(old)? {
         return Err("road changed, read it again".into());
     }
     let (task, created_now) = lock.make_from_idea(
@@ -93,13 +95,16 @@ fn convert_idea(
     )?;
     let task_key = key(&task);
     road.replace_idea(idea_id, &task_key)?;
-    if let Err(err) = save(ctx.path, old, road) {
-        if created_now && read(ctx.path).ok().flatten().as_deref() == old {
+    if let Err(err) = ctx.plan.save(old, road) {
+        if created_now
+            && ctx.plan.in_files()
+            && read(&ctx.plan.path).ok().flatten().as_deref() == old
+        {
             let _ = lock.rollback_idea_task(&task.id, idea_id);
         }
         return Err(err);
     }
-    if let Err(e) = super::transfer::clear_notice(ctx.path) {
+    if let Err(e) = super::transfer::clear_notice(&ctx.plan.path) {
         eprintln!("road notice: {e}");
     }
     Ok((task_key, task.id, true))
@@ -125,14 +130,14 @@ pub(in crate::ledger) fn operate_with_lead(
     let ledger = Ledger::open(home);
     let checkout_base = idea_convert_target(words).and_then(|_| ledger.checkout_base(place));
     let gate = GATE.lock().map_err(|_| "road unavailable")?;
-    let path = file(home, place);
-    let mut warnings: Vec<_> = gate.get(&path).cloned().into_iter().collect();
+    let plan = Plan::of(home, place)?;
+    let mut warnings: Vec<_> = gate.get(&plan.path).cloned().into_iter().collect();
     let mut clean = false;
-    let out = ledger.hold_locked(|lock| {
+    let change = |lock: &mut LedgerLock<'_>| {
         if super::road_project(home, named)? != place {
             return Err("project changed, read the road again".into());
         }
-        let snapshot = storage::open(&path, &mut warnings)?;
+        let snapshot = plan.open(&mut warnings)?;
         clean = snapshot.is_some() && warnings.is_empty();
         let (old, mut road) = match snapshot {
             Some((bytes, r)) => (Some(bytes), r),
@@ -149,7 +154,7 @@ pub(in crate::ledger) fn operate_with_lead(
         if let Some(idea_id) = idea_convert_target(words) {
             let ctx = ConvertCtx {
                 place,
-                path: &path,
+                plan: &plan,
                 lead,
                 checkout_base,
             };
@@ -170,8 +175,8 @@ pub(in crate::ledger) fn operate_with_lead(
                 ["show", _, ..] => return Err("use task road show [ID]".into()),
                 _ => {
                     created = road.edit(words, &tasks.values().collect::<Vec<_>>())?;
-                    save(&path, old.as_deref(), &road)?;
-                    if let Err(e) = super::transfer::clear_notice(&path) {
+                    plan.save(old.as_deref(), &road)?;
+                    if let Err(e) = super::transfer::clear_notice(&plan.path) {
                         eprintln!("road notice: {e}");
                     }
                 }
@@ -189,6 +194,7 @@ pub(in crate::ledger) fn operate_with_lead(
             .cards()
             .any(|c| c.id.starts_with('t') && !tasks.contains_key(&c.id))
             .then(|| archive::snapshot(home));
+        let old = detail.and_then(|at| left(home, &road, at, &tasks));
         Ok((
             View {
                 road,
@@ -196,12 +202,15 @@ pub(in crate::ledger) fn operate_with_lead(
                 detail,
                 warnings: std::mem::take(&mut warnings),
                 stream,
+                old,
                 created,
                 task,
             },
             notify,
         ))
-    });
+    };
+    // A new task and the plan that names it are one save.
+    let out = crate::ledger::together(home, || ledger.hold_locked(change));
     drop(gate);
     match out {
         Ok((view, notify)) => {
@@ -245,6 +254,18 @@ fn edges(card: &Card, live: Option<&Task>, tasks: &[&Task]) -> Value {
     edges
 }
 
+/// The task of the card at `at`, when it left the list.
+fn left(
+    home: &Path,
+    road: &Road,
+    at: (usize, usize),
+    tasks: &BTreeMap<String, Task>,
+) -> Option<Task> {
+    let id = &road.stages[at.0].cards[at.1].id;
+    let gone = id.starts_with('t') && !tasks.contains_key(id);
+    gone.then(|| archive::whole(home, |t| key(t) == *id))?
+}
+
 fn load_history(
     stream: Option<std::io::Result<archive::Stream>>,
     road: &Road,
@@ -285,6 +306,7 @@ impl View {
             detail,
             mut warnings,
             stream,
+            old,
             created,
             task,
         } = self;
@@ -343,7 +365,7 @@ impl View {
                     result["state"] = json!(state);
                     result["edges"] = order;
                     result["rev"] = json!(stage.revision(i));
-                    result["detail"] = match t {
+                    result["detail"] = match t.or(old.as_ref()) {
                         Some(t) => json!({"lines":t.lines,"notes":t.notes,"links":t.links}),
                         None if c.id.starts_with('i') => json!(c.note),
                         None => json!("live task details unavailable"),

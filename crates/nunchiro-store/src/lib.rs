@@ -10,12 +10,14 @@ mod save;
 mod schema;
 mod start;
 mod state;
+mod steps;
 #[cfg(test)]
 mod tests;
 
 pub use copies::{PutBack, StoreCopy, copies, newest_good, put_back};
-pub use facts::{Whose, Words};
+pub use facts::{Mask, Whose, Words};
 pub use import::{Counts, OldFiles};
 pub use save::{Cause, SaveError, Started, Store, Tx};
 pub use schema::{check_copy, restore};
 pub use state::{Line, Record, State};
+pub use steps::UNDO;

@@ -97,6 +97,16 @@ pub(super) fn inspect_read_only(path: &Path) -> Result<Option<Road>, String> {
     Ok(primary)
 }
 
+pub(super) const RESTORED: &str =
+    "Restored an earlier plan. Only you can move the recovered cards.";
+pub(super) fn recovered(road: &mut Road) {
+    for card in road.stages.iter_mut().flat_map(|s| &mut s.cards) {
+        if matches!(card.by.as_deref(), None | Some("lead")) {
+            card.by = Some("recovered".into());
+        }
+    }
+}
+
 pub(super) fn open(
     path: &Path,
     warnings: &mut Vec<String>,
@@ -172,11 +182,7 @@ pub(super) fn open(
             let mut restored = None;
             if dest == path {
                 // The user may have placed any of these since this copy was made.
-                for card in road.stages.iter_mut().flat_map(|s| &mut s.cards) {
-                    if matches!(card.by.as_deref(), None | Some("lead")) {
-                        card.by = Some("recovered".into());
-                    }
-                }
+                recovered(&mut road);
                 restored = Some(super::encode(&road)?);
             }
             if read(src)?.as_ref() != Some(&original) {
@@ -185,9 +191,7 @@ pub(super) fn open(
             let bytes = restored.unwrap_or(original);
             store::write_new(dest, &bytes, Some(&mut false))?;
             if dest == path {
-                warnings.push(
-                    "Restored an earlier plan. Only you can move the recovered cards.".into(),
-                );
+                warnings.push(RESTORED.into());
             }
             Ok(Some((bytes, road)))
         }

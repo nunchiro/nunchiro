@@ -413,6 +413,7 @@ fn serve_fast_path(
             return Err("operation not granted".into());
         }
         Request::Board(BoardReq::BoardUndo { id }) => {
+            let _by = crate::database::save::undone();
             return handle_task_merging(
                 home,
                 sessions,

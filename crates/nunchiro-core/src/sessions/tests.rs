@@ -7447,7 +7447,7 @@ fn merge_card_yes_with_card_kept_does_not_outlive_a_no() {
     assert!(merge().is_none(), "no yes left for a resumed lead");
     let _ = fs::remove_dir_all(home);
 }
-fn two_shells(name: &str) -> (Sessions, ScratchDir, String, String) {
+pub(super) fn two_shells(name: &str) -> (Sessions, ScratchDir, String, String) {
     let home = scratch(name);
     let mut core = Sessions::open(&home).unwrap();
     let mut ids = vec![];
@@ -7487,7 +7487,7 @@ fn status_of(core: &Sessions, target: &str, send: &str) -> String {
         .status
         .clone()
 }
-fn finish(mut core: Sessions, home: impl AsRef<Path>) {
+pub(super) fn finish(mut core: Sessions, home: impl AsRef<Path>) {
     let _ = core.handle(Request::Stop);
     drop(core);
     let _ = fs::remove_dir_all(home);

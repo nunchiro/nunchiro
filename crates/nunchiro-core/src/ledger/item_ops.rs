@@ -937,7 +937,13 @@ pub(crate) fn take_stored_answer(
         let Some(open) = t.ask.take_if(|open| open.id == ask.id) else {
             return Ok(false);
         };
-        card::save_answer(t, &open, answer, now, outside);
+        // Only the text was stored. One of the texts of the agent was chosen.
+        let chosen = open.options.iter().position(|option| option == answer);
+        let chosen = match chosen {
+            Some(at) => Some(format!("chose option {}", at + 1)),
+            None => (answer == "declined").then(|| answer.to_string()),
+        };
+        card::save_answer(t, &open, (answer, chosen.as_deref()), now, outside);
         t.updated = now;
         t.bump_seq();
         Ok(true)
@@ -1024,7 +1030,7 @@ fn op_answer(
         }
         let stored = task_answers::save(home, t, open, &answer)?;
         let open = t.ask.take().unwrap();
-        card::save_answer(t, &open, &ask.text, now, outside);
+        card::save_answer(t, &open, (&ask.text, None), now, outside);
         if open.id.starts_with("breaker-") {
             super::breaker::reset(t);
         }
@@ -1526,6 +1532,13 @@ pub(crate) fn answer_item_ask(
         return Ok(None);
     };
     let answer_clean = item_answer(&options, answer)?;
+    let chosen = match answer {
+        Answer::AllowOnce if options.is_empty() => Some("approved".to_string()),
+        Answer::AllowOnce => Some("chose option 1".into()),
+        Answer::Choose { index } => Some(format!("chose option {}", index + 1)),
+        Answer::Deny => Some("declined".into()),
+        _ => None,
+    };
     let raw = match answer {
         Answer::DenyWith { text } | Answer::ChooseWith { text, .. } => text,
         _ => &answer_clean,
@@ -1550,7 +1563,7 @@ pub(crate) fn answer_item_ask(
             let stored = task_answers::save(sessions.home(), t, open, &answer_clean)?;
             still_open = true;
             let open = t.ask.take().unwrap();
-            card::save_answer(t, &open, raw, now, outside);
+            card::save_answer(t, &open, (raw, chosen.as_deref()), now, outside);
             if open.id.starts_with("breaker-") {
                 super::breaker::reset(t);
             }

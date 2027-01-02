@@ -2,7 +2,8 @@ use super::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-pub(super) const PLAN: &str = r#"{"v":1,"stages":[{"name":"Now","cards":[],"new":1.5}]}"#;
+pub(super) const PLAN: &str =
+    r#"{"v":1,"stages":[{"name":"Now","goal":"Ship it","cards":[],"new":1.5}]}"#;
 const ARCHIVE: &[u8] =
     b"{\"v\":1,\"id\":\"t0\",\"project\":\"/w/closed\"}\nhunter2 \xff\n\n{\"v\":9}\r\n{\"cut\":";
 
@@ -21,6 +22,7 @@ pub(super) fn ledger() -> Value {
             {"id": "t2", "created": 5, "place": "/w/app", "title": "hunter2 \u{e9}", "new": 7,
              "worktrees": ["/w/app", "/w/app/inner/x", "/w/application"],
              "ready": {"worktree": "/w/app/.wt/1", "new": true},
+             "worktree_starts": {"/w/app": "c1", "/w/app/inner/x": "c2", "/w/application": "c3"},
              "notes": [note("user", "answer", "Which? → this"), note("s1", "", "from an agent")],
              "lines": {"goal": note("user", "", "my goal"), "now": note("s1", "", "x")},
              "told": [{"at": 9, "session": "s1", "name": "n", "text": "do it"}],
@@ -85,6 +87,7 @@ pub(super) fn home(dir: &Path) -> OldFiles {
         home,
         user: "/h/me".into(),
         projects: vec!["/w/app/inner".into(), "/w/plan".into()],
+        mask,
     }
 }
 fn bytes(home: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -106,7 +109,7 @@ fn every_record_of_the_old_files_comes_over_and_back() {
         ("projects", 7),
         ("lines to send", 2),
         ("words question and answer", 1),
-        ("words goal", 2),
+        ("words goal", 4),
         ("words note", 2),
         ("words background", 1),
         ("words told", 1),
@@ -141,8 +144,8 @@ fn every_record_of_the_old_files_comes_over_and_back() {
     let store = Store::open(&db).unwrap();
     let state = store.read();
     let tasks: Vec<&str> = state.list("task").into_iter().map(|(k, _)| k).collect();
-    assert_eq!((state.n, tasks), (16, vec!["t2", "t1", "t3"]));
-    assert_eq!(put(&store, "t9", "x"), Ok(17));
+    assert_eq!((state.n, tasks), (18, vec!["t2", "t1", "t3"]));
+    assert_eq!(put(&store, "t9", "x"), Ok(19));
     drop(store);
 
     // A path is stored with the innermost project around it, and a longer name beside a project is no part of it.
@@ -159,6 +162,8 @@ fn every_record_of_the_old_files_comes_over_and_back() {
     ]);
     assert_eq!(task["worktrees"], trees);
     assert_eq!(task["ready"]["worktree"], format!("project:{app}/.wt/1"));
+    let starts = json!({(format!("project:{app}")): "c1", (format!("project:{inner}/x")): "c2", "/w/application": "c3"});
+    assert_eq!(task["worktree_starts"], starts);
     assert_eq!(task["seats"][0]["worktree"], format!("project:{inner}"));
     assert_eq!(
         text("SELECT path FROM project WHERE kind = 'home'"),
@@ -190,6 +195,34 @@ fn every_record_of_the_old_files_comes_over_and_back() {
     );
     let of = "SELECT path FROM project p JOIN line l ON l.project = p.id";
     assert_eq!(text(of), "/w/closed");
+}
+
+/// A stop between the two files leaves a task in both, or twice in the archive.
+#[test]
+fn a_step_that_stands_twice_in_the_old_files_is_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let task = json!({"id": "t1", "created": 1, "place": "/w/a", "seats": [{"session": "s1"}],
+        "review": {"pass": true, "note": "ok", "by": "s1", "at": 3}});
+    let ledger = json!({"version": 1, "tasks": [task]}).to_string();
+    fs::write(home.join("ledger.json"), ledger).unwrap();
+    let no_id = json!({"created": 5, "seats": [{"session": "s2"}]});
+    fs::write(
+        home.join("task-archive.jsonl"),
+        format!("{task}\n{task}\n{no_id}\n"),
+    )
+    .unwrap();
+    let from = OldFiles {
+        home,
+        user: "/h/me".into(),
+        projects: vec![],
+        mask,
+    };
+    let counts = from.import(&dir.path().join("db"), "store-1").unwrap();
+    let of = |what: &str| counts.get(what).copied();
+    let all = ["steps worker", "steps review", "words pass"].map(of);
+    assert_eq!(all, [Some(1); 3]);
 }
 
 #[test]

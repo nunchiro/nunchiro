@@ -109,7 +109,7 @@ pub(super) fn ledger(registry: &Reg, window: bool, request: Request) -> Response
     if crate::notes::is_note(&request) {
         return crate::notes::serve(registry, None, window, request);
     }
-    crate::ledger::dispatch(registry, None, request)
+    crate::database::save::button(|| crate::ledger::dispatch(registry, None, request))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -123,7 +123,7 @@ pub(super) fn answer(
     layout_stamp: &mut layout::Stamp,
     device: &crate::queue::view::Device,
 ) -> serde_json::Value {
-    let response: Response = (|| {
+    let response: Response = crate::database::save::button(|| {
         if frame.layout_focus {
             window.ok_or("not allowed from the browser")?.focus();
             return Ok(Reply::Ack);
@@ -394,7 +394,7 @@ pub(super) fn answer(
                 board_write(registry, home, sessions, request)
             }
         }
-    })();
+    });
     super::refusal::reply_frame(frame.id, &response)
 }
 

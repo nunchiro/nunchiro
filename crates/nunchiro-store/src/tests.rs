@@ -16,7 +16,12 @@ fn cause() -> Cause {
         started: Started::Button,
         why: None,
         app: "test".into(),
+        mask,
     }
+}
+/// Stands for the mask of the app.
+fn mask(text: &str) -> String {
+    text.replace("swordfish", "*")
 }
 fn fresh(dir: &Path) -> (Store, PathBuf) {
     let path = dir.join("nunchiro.db");
@@ -105,10 +110,10 @@ fn a_save_is_whole_and_its_edits_are_seen_inside_only() {
         .unwrap();
     let rows: Result<Vec<String>, _> = rows.query_map([], |r| r.get(0)).unwrap().collect();
     let want = [
-        "1card1buttonuser1",
-        "2task1buttonuser1",
-        "3card2buttonuser1",
-        "4task2buttonuser1",
+        "1card1buttonuser0",
+        "2task1buttonuser0",
+        "3card2buttonuser0",
+        "4task2buttonuser0",
     ];
     assert_eq!(rows.unwrap(), want);
     for broken in ["record SET body", "change SET was", "change SET now"] {
@@ -583,3 +588,4 @@ pub(crate) mod home;
 mod import;
 #[cfg(feature = "measure")]
 mod measure;
+mod steps;

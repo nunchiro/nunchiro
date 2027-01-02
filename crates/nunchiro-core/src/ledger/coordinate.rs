@@ -227,7 +227,30 @@ impl Ledger {
     /// The user's no: any yes left from an earlier answer goes, its commits too. A task the ledger does not hold open
     /// has none.
     pub fn merge_no(&self, id: &str, now: u64) -> Result<(), String> {
+        self.merge_away(id, None, now)
+    }
+    /// `merge_no` by the user on the card of `revision`, with what the user wrote to it. The history keeps the no also
+    /// when there was no yes before.
+    pub(crate) fn merge_refused(
+        &self,
+        id: &str,
+        revision: &str,
+        answer: &crate::queue::Answer,
+        now: u64,
+    ) -> Result<(), String> {
+        let text = match answer {
+            crate::queue::Answer::DenyWith { text } => text.as_str(),
+            _ => "",
+        };
+        self.merge_away(id, Some((revision, text)), now)
+    }
+    fn merge_away(&self, id: &str, no: Option<(&str, &str)>, now: u64) -> Result<(), String> {
+        let no = no.filter(|_| matches!(crate::database::of(self.home()), Ok(Some(_))));
         self.change(|s| {
+            let task = s.tasks.iter_mut().find(|t| t.id == id);
+            if let (Some(t), Some((revision, text))) = (task, no) {
+                t.merge_refused(revision, text, now);
+            }
             match s
                 .tasks
                 .iter_mut()
@@ -242,7 +265,7 @@ impl Ledger {
                     t.updated = now;
                     Ok(((), true))
                 }
-                None => Ok(((), false)),
+                None => Ok(((), no.is_some())),
             }
         })
     }

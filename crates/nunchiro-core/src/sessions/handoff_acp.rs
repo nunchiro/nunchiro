@@ -1610,6 +1610,7 @@ impl Sessions {
             self.close_hold.pending_off_lock_stops.push(stop);
             return Err(e);
         }
+        drop(super::observe::started(self, &meta));
         // shortcut: the agent's own list decides at apply time (`Acp::want` says an unlisted value in the chat and
         // leaves the agent's own), for the owner's start and an agent caller's alike.
         if start.model.is_some() || start.effort.is_some() {

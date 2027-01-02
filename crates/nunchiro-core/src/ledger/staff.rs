@@ -71,7 +71,7 @@ pub(crate) fn staff_plan(
     // Every seat for a goal run's work passes the run's gate: none while its direction waits, none after its stop
     // (the user's `task staff` and the core's own Reviewers alike).
     let ledger = Ledger::open(home);
-    super::goal::seat_gate(&ledger.place(&task.place), crate::queue::now_ms())?;
+    super::goal::seat_gate(&ledger.try_place(&task.place)?, crate::queue::now_ms())?;
     if task.closed.is_some() {
         return Err(format!("task {} is closed", task.id));
     }

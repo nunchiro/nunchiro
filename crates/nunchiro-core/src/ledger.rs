@@ -18,6 +18,7 @@ mod card; // the words on a card: goal, now, next and the notes
 mod checkout; // which branch a project's checkout is on, and whether it is the default one
 pub mod close;
 mod coordinate;
+pub use coordinate::LedgerSnapshot;
 mod routing;
 pub use routing::{StaffingReceipt, WriterFact};
 mod defaults;
@@ -126,35 +127,6 @@ pub struct Ledger {
     file: PathBuf,
 }
 
-/// In-memory snapshot of `ledger.json` parsed once per snapshot or refresh pass.
-#[derive(Default)]
-pub struct LedgerSnapshot {
-    tasks: Vec<Task>,
-    places: std::collections::BTreeMap<PathBuf, Place>,
-}
-
-impl LedgerSnapshot {
-    pub fn of_seat(&self, session: &str) -> Option<&Task> {
-        self.tasks
-            .iter()
-            .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == session))
-    }
-
-    pub fn seats_read_only(&self, prior: &[String]) -> bool {
-        let held: Vec<&Seat> = self
-            .tasks
-            .iter()
-            .flat_map(|t| &t.seats)
-            .filter(|s| prior.contains(&s.session))
-            .collect();
-        !held.is_empty() && held.iter().all(|s| !s.writes)
-    }
-
-    pub fn place(&self, place: &Path) -> Place {
-        self.places.get(place).cloned().unwrap_or_default()
-    }
-}
-
 fn trimmed_opt(s: Option<&str>) -> Option<&str> {
     s.map(str::trim).filter(|s| !s.is_empty())
 }
@@ -212,17 +184,11 @@ impl Ledger {
         }
     }
 
-    pub fn load_snapshot(&self) -> LedgerSnapshot {
-        match self.read() {
-            Ok(stored) => LedgerSnapshot {
-                tasks: stored.tasks,
-                places: stored.places,
-            },
-            Err(_) => LedgerSnapshot::default(),
-        }
+    fn read(&self) -> Result<Stored, String> {
+        store::unread::noted(&self.file, || self.parse())
     }
 
-    fn read(&self) -> Result<Stored, String> {
+    fn parse(&self) -> Result<Stored, String> {
         let bytes = match store::open_regular(&self.file)
             .and_then(|file| store::read_capped(file, FILE_MAX))
         {
@@ -290,6 +256,7 @@ impl Ledger {
         let _one = CHANGE
             .lock()
             .map_err(|_| "ledger unavailable".to_string())?;
+        self.read()?; // marks it, and refuses a version this build does not read: not a ledger without caps
         let bytes = match store::open_regular(&self.file)
             .and_then(|file| store::read_capped(file, FILE_MAX))
         {
@@ -705,15 +672,6 @@ impl Ledger {
         Ok(self.read()?.tasks)
     }
 
-    /// What this place decided; the defaults until the user changes one.
-    pub fn place(&self, place: &Path) -> Place {
-        self.try_place(place).unwrap_or_default()
-    }
-    /// Fail-closed place lookup (returns Err if ledger.json is unreadable/corrupt).
-    pub fn try_place(&self, place: &Path) -> Result<Place, String> {
-        Ok(self.read()?.places.get(place).cloned().unwrap_or_default())
-    }
-
     /// The user's choice for a place: its way of working and/or what its seats may do without asking.
     pub fn set_place(
         &self,
@@ -950,11 +908,9 @@ impl Ledger {
     }
 
     /// The open task that uses the worktree at `path`.
-    pub fn of_worktree(&self, path: &Path) -> Option<Task> {
-        let tasks = self.list().ok()?;
-        tasks
-            .into_iter()
-            .find(|t| t.closed.is_none() && t.worktrees.iter().any(|w| w == path))
+    pub fn of_worktree(&self, path: &Path) -> Result<Option<Task>, String> {
+        let on = |t: &Task| t.closed.is_none() && t.worktrees.iter().any(|w| w == path);
+        Ok(self.list()?.into_iter().find(on))
     }
 
     /// The open task this session is a seat of.
@@ -1030,7 +986,7 @@ impl Ledger {
         name: &str,
         now: u64,
     ) -> Result<Task, String> {
-        if let Some(task) = self.of_worktree(path) {
+        if let Some(task) = self.of_worktree(path)? {
             return Ok(task);
         }
         let (task, _) = self.make(place, Some(lead), name, &[], true, now)?;
@@ -1039,7 +995,7 @@ impl Ledger {
 
     /// Moves the worktree to this task, with the seats that sit in it. An unnamed task left with nothing is deleted.
     pub fn attach(&self, id: &str, path: &Path, now: u64) -> Result<Task, String> {
-        let proof = close::departure(self, path, None);
+        let proof = close::departure(self, path, None)?;
         self.change_then(
             |s| {
                 let to = s
@@ -1161,7 +1117,7 @@ impl Ledger {
 
     /// The user took the worktree back from the lead: it is no task's any more.
     pub fn worktree_taken(&self, path: &Path, now: u64) -> Result<(), String> {
-        let proof = close::departure(self, path, None);
+        let proof = close::departure(self, path, None)?;
         self.change(|s| {
             let mut changed = false;
             for t in s.tasks.iter_mut().filter(|t| close::mergeable(t)) {
@@ -1184,14 +1140,7 @@ impl Ledger {
 
     /// One writer per task, in any of its worktrees: refused while a seat that writes lives on this worktree's task.
     pub fn writer_free(&self, path: &Path, live: impl Fn(&str) -> bool) -> Result<(), String> {
-        let Some(task) = self.of_worktree(path) else {
-            return Ok(());
-        };
-        let waits = blockers(&task, &self.list()?);
-        if !waits.is_empty() {
-            return Err(not_started(&task, &waits));
-        }
-        one_writer(&task, &live)
+        self.snapshot()?.writer_free(path, &live)
     }
 
     /// Records a seat on the task of its worktree. Nothing happens for a folder no task uses.
@@ -1203,7 +1152,7 @@ impl Ledger {
         now: u64,
         live: &dyn Fn(&str) -> bool,
     ) -> Result<Option<Task>, String> {
-        let Some(task) = self.of_worktree(path) else {
+        let Some(task) = self.of_worktree(path)? else {
             return Ok(None);
         };
         self.seat_on(&task.id, session, name, Some(path), now, live)
@@ -1550,7 +1499,8 @@ impl Ledger {
         if text.is_empty() {
             return Ok(false);
         }
-        let Some(task) = self.of_seat(session).or_else(|| self.of_worktree(cwd)) else {
+        let all = self.snapshot()?;
+        let Some(task) = all.of_seat(session).or_else(|| all.of_worktree(cwd)) else {
             return Ok(false);
         };
         self.change(|s| {

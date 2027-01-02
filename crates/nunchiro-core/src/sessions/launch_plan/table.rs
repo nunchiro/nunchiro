@@ -376,7 +376,7 @@ pub(in crate::sessions) fn protected_seat(registry: &Registry, id: &str) -> Resu
     .home
     .clone();
     let ledger = Ledger::open(&home);
-    let Some(task) = ledger.of_seat(id).filter(|t| t.closed.is_none()) else {
+    let Some(task) = ledger.standing(id)? else {
         return Ok(false);
     };
     let verdict = (task.seats.iter()).any(|s| s.session == id && s.counts_as_verdict());

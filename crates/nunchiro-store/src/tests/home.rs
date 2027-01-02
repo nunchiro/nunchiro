@@ -1,4 +1,4 @@
-use super::{import::home as old_home, put};
+use super::{cause, import::home as old_home, put};
 use crate::{OldFiles, Store, home::*};
 use std::{
     collections::BTreeMap,
@@ -175,6 +175,33 @@ fn a_database_that_another_program_reads_is_not_moved() {
     );
     drop(reader);
     assert_eq!(finish(&from), Ok(counts));
+}
+
+/// An export looks into the database of a running core.
+#[test]
+fn a_look_beside_the_owner_sees_the_last_save_and_disturbs_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let from = home(dir.path());
+    let home = &from.home;
+    assert!(look(home).unwrap().is_none(), "the files count");
+    prepare(&from, "store-1").unwrap();
+    finish(&from).unwrap();
+    let store = start(home).unwrap().unwrap();
+    for text in ["1", "2"] {
+        let (_, n) = store
+            .save(&cause(), |t| t.put("board", "note", 0, None, text.into()))
+            .unwrap();
+        let seen = look(home).unwrap().unwrap();
+        assert_eq!(
+            (seen.n, &*seen.get("board", "note").unwrap().body),
+            (n, text)
+        );
+    }
+    drop(store);
+    let last = look(home).unwrap().unwrap().n;
+    assert_eq!(start(home).unwrap().unwrap().read().n, last);
+    known_head(home, last + 1).unwrap();
+    assert!(look(home).is_err(), "an older copy stands there");
 }
 
 #[test]

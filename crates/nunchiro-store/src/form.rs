@@ -520,6 +520,12 @@ impl State {
         let end = if previous { ".previous.json" } else { ".json" };
         self.text(road(previous), &id, format!("roads/{}{end}", hash(project)))
     }
+    /// All plans by the path of their old file. A damaged one has its bytes.
+    pub fn plan_files(&self) -> Result<BTreeMap<String, Vec<u8>>, String> {
+        let mut files = join(self)?.other;
+        files.retain(|name, _| name.starts_with("roads/"));
+        Ok(files)
+    }
     /// An error: the old file was damaged, so it is not empty and must not be written over.
     pub fn package(&self, task: &str) -> Result<Option<Arc<str>>, String> {
         self.text("package", task, format!("packages/{task}.json"))

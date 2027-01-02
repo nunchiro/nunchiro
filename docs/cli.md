@@ -251,7 +251,7 @@ line/error-category counts (zero free-form log lines, session titles, prompts, f
 ### `nunchiro export <file>`
 Writes your own data to one new JSON file (0600; an existing file is never written over): the sessions and their names,
 the tree of projects and the layout, schedules, the rules in force (`ledger.json`), the closed tasks that the Board let go (`task-archive.jsonl`), accepted notes and the lessons that wait (`notes.json`), the bots' souls and
-memory (`team/`) and the decisions record (`project-notes/`). It reads files only and works with the core running or
+memory (`team/`) and the decisions record (`project-notes/`). It only reads, and works with the core running or
 stopped. Tokens, account sign-ins and their folders, signing keys, webhook secrets, approvals, open cards and settings
 stay home; `left_out` in the file names each one with why, and every other file of the home as runtime state. The
 archive of closed tasks has no size limit: past 16 MiB, or past the room that the other files leave of 64 MiB, it stays
@@ -267,7 +267,8 @@ Moves the tasks, the Board, the plans and the packages of a home from their file
 a terminal outside Nunchiro, with the core stopped. `prepare` makes the database under a side name, compares every record with the
 files and prints the counts; `finish` compares again and switches. It writes `store.state` last: before that the files count,
 and the next start of the core throws an unfinished database away; after that the database counts, also when `finish` was
-stopped before it answered. `nunchiro export` refuses on a moved home for now. The old files stay as they are. There is no way back: an older
+stopped before it answered. `nunchiro export` carries the tasks, closed tasks and
+plans from the database, and not its Board cards, packages and history. The old files stay as they are. There is no way back: an older
 Nunchiro refuses to start on a moved home and changes nothing in it. When the database is missing, damaged, from another
 version or older than the last known one, the core does not start and changes nothing.
 

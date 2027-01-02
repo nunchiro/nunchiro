@@ -304,7 +304,7 @@ fn answer(
     let merging_slice = merging.unwrap_or(&[]);
     let changes = changes(home, &request)?;
     let (disk, reset) =
-        crate::ledger::together(home, || edit(home, sessions, request, actor, merging_slice))?;
+        crate::ledger::together(home, || run(home, sessions, request, actor, merging_slice))?;
     let tasks = crate::ledger::Ledger::open(home).list();
     let tasks = tasks.map_err(|e| not_shown(changes, e))?;
     if reset {

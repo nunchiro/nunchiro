@@ -38,9 +38,12 @@ pub(crate) fn document(db: &Store, file: &str) -> Result<Option<Value>, String> 
         None => db.read().document(file),
     }
 }
-pub(crate) fn package(db: &Store, task: &str) -> Option<String> {
+pub(crate) fn package(db: &Store, task: &str) -> Result<Option<String>, String> {
     let edited = with(db, |e| e.packages.get(task).cloned()).flatten();
-    edited.or_else(|| db.read().package(task).map(|text| text.to_string()))
+    match edited {
+        Some(text) => Ok(Some(text)),
+        None => Ok(db.read().package(task)?.map(|text| text.to_string())),
+    }
 }
 /// Part of the open save, or a save of its own.
 pub(crate) fn edit(db: &Store, f: impl FnOnce(&mut Edits)) -> Result<(), String> {

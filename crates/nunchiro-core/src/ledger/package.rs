@@ -628,7 +628,7 @@ impl Packages {
     pub fn get(&self, id: &str) -> Result<Package, String> {
         let file = self.file(id)?;
         if let Some(db) = self.database()? {
-            let text = crate::database::save::package(&db, id);
+            let text = crate::database::save::package(&db, id)?;
             return text.map_or(Ok(Package::default()), |text| {
                 serde_json::from_str(&text).map_err(|e| format!("{id}.json: {e}"))
             });

@@ -1004,10 +1004,10 @@ impl super::Acp {
         }
         state
     }
-    /// On a resumed chat, or after a lower mode, the owner can enable this session's answers without changing startup
-    /// settings.
+    /// On a resumed chat, or after a lower mode where Auto applies, the owner can enable this session's answers without
+    /// changing startup settings.
     pub(crate) fn core_auto_mode(&self, mode: CanonicalMode) -> bool {
-        (self.modes.resumed || self.modes.resume_answers_blocked)
+        (self.modes.resumed || self.modes.resume_answers_blocked && self.modes.auto_rule)
             && mode == CanonicalMode::Auto
             && !self.spawned_with_skip
             && !self.has_live_mode(mode)

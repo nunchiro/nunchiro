@@ -507,6 +507,10 @@ fn project_auto_is_saved_and_a_running_restart_keeps_its_ceiling() {
         .permission_answers
         .insert(t.project.clone(), true);
     let id = starts(&t);
+    // The stored choice counts before the project's answers, until the user picks Auto.
+    assert_eq!(mode(&t, &id), Some(CanonicalMode::Manual));
+    assert_eq!(stored(&t, &id), "ask");
+    picks(&t, &id, "auto");
     assert_eq!(mode(&t, &id), Some(CanonicalMode::Auto));
     assert_eq!(stored(&t, &id), "auto");
     let next = restarts(&t, &id);

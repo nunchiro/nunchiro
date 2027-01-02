@@ -24,7 +24,7 @@ pub(crate) struct Unread {
     pub lines: Option<usize>,
 }
 
-fn set(file: &Path, state: Option<usize>) {
+pub(crate) fn set(file: &Path, state: Option<usize>) {
     if state.is_none() && HELD.load(Ordering::Acquire) == 0 {
         return;
     }
@@ -39,15 +39,22 @@ fn set(file: &Path, state: Option<usize>) {
     }
 }
 /// Tries a failed `read` once more: the file can be in the middle of a replacement.
-pub(crate) fn noted<T>(
-    file: &Path,
+pub(crate) fn twice<T>(
+    _file: &Path,
     mut read: impl FnMut() -> Result<T, String>,
 ) -> Result<T, String> {
     #[cfg(test)]
-    let mut read = || super::write_tests::check_read(file).and_then(|()| read());
-    let read = read().or_else(|_| read());
+    let mut read = || super::write_tests::check_read(_file).and_then(|()| read());
+    read().or_else(|_| read())
+}
+pub(crate) fn noted<T>(file: &Path, read: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    let read = twice(file, read);
     set(file, read.is_err().then_some(0));
     read
+}
+pub(crate) fn marked(file: &Path) -> bool {
+    let all = UNREAD.lock().unwrap_or_else(|e| e.into_inner());
+    all.contains_key(file)
 }
 pub(crate) fn moved() -> u64 {
     MOVED.load(Ordering::Acquire)

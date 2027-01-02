@@ -263,6 +263,8 @@ session has; a running one is written
 as resumable (or exited when it has no conversation).
 
 ### `nunchiro store prepare|finish`
+**Locked in this version:** both refuse with "the move is not ready in this version" until tasks are saved into the database
+and read from it everywhere, and a core of this version does not start on a home that a later one moved.
 Moves the tasks, the Board, the plans and the packages of a home from their files into one database, `nunchiro.db`. Only in
 a terminal outside Nunchiro, with the core stopped. `prepare` makes the database under a side name, compares every record with the
 files and prints the counts; `finish` compares again and switches. It writes `store.state` last: before that the files count,
@@ -277,7 +279,8 @@ Puts a copy in the place of a database that cannot be opened. On a moved home th
 each hour, and two weeks later each day, in `nunchiro.db.copies`. The newest 24 stay, and the last one of each of 30 days. A
 core that cannot open its database names the newest good copy with its number and date; `nunchiro store offer` prints both as
 JSON, `null` when the database opens, or why no copy is offered: `{"none":"copy"}`, `"space"` or `"version"`. `restore` refuses while the database opens. Only in your own terminal, with the
-core stopped. What was saved after the copy is not in it. The database of before is moved to `nunchiro.db.kept-<time>` and
+core stopped. What was saved after the copy is not in it. New tasks go on 1,000 numbers later, so that no number that
+was given after the copy comes twice. The database of before is moved to `nunchiro.db.kept-<time>` and
 never removed. Lines that Nunchiro still had to send to agents are held, because they may have been
 sent; only the line that ends a wait for quota still goes. Your own waiting messages are not in the database and stay. The copies are on the same disk, so
 they do not help when the disk is lost. They hold the same words as the database, without masking.

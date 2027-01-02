@@ -225,6 +225,9 @@ fn a_copy_is_complete_and_a_restored_store_sends_only_the_line_of_the_quota() {
     );
     assert_eq!(old["owed"][0]["id"], "quota-t2");
     assert_eq!(old["places"], now["places"]);
+    // Somebody can know a task by a number that was given after the copy.
+    let next = |ledger: &Value| ledger["next"].as_u64().unwrap();
+    assert_eq!(next(&now), next(&old) + 1000);
     let db = Connection::open(&back).unwrap();
     let held = "SELECT count(*) FROM to_send WHERE state = 'held'";
     assert_eq!(db.query_row(held, [], |r| r.get::<_, i64>(0)).unwrap(), 1);

@@ -203,6 +203,10 @@ pub(crate) fn renew(path: &Path, new: &str) -> Result<i64, String> {
         .map_err(sql)?;
     let held = "UPDATE to_send SET state = 'held' WHERE kind <> 'quota' AND NOT (kind = 'legacy' AND id LIKE 'quota-%')";
     db.execute(held, []).map_err(sql)?;
+    // Tasks that were made after the copy are lost, but sessions, commits and people still name them. No other file shows
+    // all of their numbers, so the counter goes further than any hour or day of work does.
+    let further = "UPDATE record SET body = CAST(json_extract(body, '$') + 1000 AS TEXT) WHERE kind = 'ledger' AND key = 'next'";
+    db.execute(further, []).map_err(sql)?;
     emptied(&db)?;
     empty_at_close(&db, true).map_err(sql)?;
     db.close().map_err(|(_, e)| sql(e))?;

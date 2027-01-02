@@ -69,8 +69,89 @@ fn default_row(features: &BTreeMap<String, Value>) -> Result<Option<Row>, RouteR
     }
 }
 
-/// Chooses, and notes in the stamp what the choice was made for: `same_work` and `path_still` compare it later.
+/// The bot of the seat that a replacement continues. The choice prefers a seat without a bot, and the conversation would
+/// lose its bot without a word. Only a replacement has the seat that it follows as its key.
+fn worn(s: &Sessions, req: &Request) -> Option<String> {
+    let old = req.prior.filter(|old| *old == req.key)?;
+    s.entries.get(old)?.meta.skill_seat.as_ref()?.hat.clone()
+}
+
+/// Chooses for a new seat, or for the one that goes on with the bot of the seat before it.
 pub(super) fn route(
+    s: &Sessions,
+    req: &Request,
+    ask: &Ask,
+    facts: &Facts,
+) -> Result<RouteDecision, RouteRefusal> {
+    let Some(bot) = worn(s, req) else {
+        return route_as(s, req, ask, facts);
+    };
+    let named = |mut refused: RouteRefusal| {
+        refused.message = format!(
+            "{} This session works as the bot {} and does not go on without it.",
+            refused.message,
+            bot_name(&s.home, &bot)
+        );
+        refused
+    };
+    bot_fits(s, req, ask, facts, &bot).map_err(named)?;
+    let mut asked = ask.asked.clone();
+    asked.pin.bot = Some(bot.clone());
+    let ask = Ask {
+        asked: &asked,
+        ..*ask
+    };
+    route_as(s, req, &ask, facts).map_err(named)
+}
+
+/// A kept bot is who the seat is, and nobody asked for its model: on work that waits, this model must be in the row too.
+/// Only a model that the user named for this seat can be another one.
+fn bot_fits(
+    s: &Sessions,
+    req: &Request,
+    ask: &Ask,
+    facts: &Facts,
+    bot: &str,
+) -> Result<(), RouteRefusal> {
+    let row = row_of(req.task, ask.role.verdict, req.protected).filter(|id| rows::waits(id));
+    let bot = facts.bots.iter().find(|mate| mate.id == bot);
+    let (Some(id), Some(bot)) = (row, bot) else {
+        return Ok(());
+    };
+    let Some((model, _)) = &bot.pinned else {
+        return Ok(());
+    };
+    let row = rows::row(&s.settings.features, id).map_err(unreadable)?;
+    if row.has(bot.harness.as_str(), model) || ask.role.model.as_ref() == Some(model) {
+        return Ok(());
+    }
+    Err(RouteRefusal {
+        code: "no_candidate",
+        message: format!("The models for {id} do not include {model}, the model of this bot."),
+        retry_at_ms: None,
+        rejected: vec![],
+    })
+}
+
+fn bot_name(home: &std::path::Path, bot: &str) -> String {
+    let team = crate::team::Team::open(home).list().unwrap_or_default();
+    (team.into_iter().find(|mate| mate.id == bot)).map_or(bot.into(), |mate| mate.name)
+}
+
+/// The rights, the notes or the skills of the bot can change after a launch was prepared. The start reads them again,
+/// but at that time the seat that it replaces has stopped already.
+pub(in crate::sessions) fn bot_still(launch: &Launch) -> Result<(), String> {
+    let Some(hat) = &launch.hat else {
+        return Ok(());
+    };
+    super::verify_scope(launch).map_err(|why| {
+        let name = bot_name(&launch.home, &hat.bot);
+        format!("{why}: the bot {name} changed after it was chosen. Nothing was stopped.")
+    })
+}
+
+/// Chooses, and notes in the stamp what the choice was made for: `same_work` and `path_still` compare it later.
+fn route_as(
     s: &Sessions,
     req: &Request,
     ask: &Ask,
@@ -82,7 +163,9 @@ pub(super) fn route(
     let row = row_of(req.task, ask.role.verdict, req.protected);
     let mut d = by_row(s, row, ask, facts)?;
     d.stamp.work = req.task.work.as_ref().map(|work| work.row.clone());
-    d.stamp.row = row.map(String::from);
+    // Without a kind the order of `other` can decide too. A replacement takes the model only from a named row.
+    let order = rows::work_default(&s.settings.features) == WorkDefault::Order;
+    d.stamp.row = row.or(order.then_some("other")).map(String::from);
     d.stamp.protected = row.filter(|_| ask.role.verdict).map(|_| req.protected);
     Ok(d)
 }
@@ -211,7 +294,7 @@ pub(in crate::sessions) fn kind_still(launch: &Launch) -> Result<(), String> {
 
 /// The same for the path result of a review. It reads git, so it runs outside every lock: where a launch is prepared,
 /// and again before a replacement takes the lock that stops the running seat.
-pub(in crate::sessions) fn path_still(launch: &Launch) -> Result<(), String> {
+pub(super) fn path_still(launch: &Launch) -> Result<(), String> {
     let Some((stamp, ledger, task)) = stored(launch)? else {
         return Ok(());
     };
@@ -221,6 +304,33 @@ pub(in crate::sessions) fn path_still(launch: &Launch) -> Result<(), String> {
         }
         _ => Ok(()),
     }
+}
+
+/// The registry lock, with a path result that is at most a second old. Git runs only outside the lock, so after a long
+/// wait the path is read again. When the lock stays this busy, nothing is stopped.
+pub(in crate::sessions) fn lock_with_path<'a>(
+    registry: &'a Registry,
+    launch: &Launch,
+) -> Result<std::sync::MutexGuard<'a, Sessions>, String> {
+    let checked = rows::table_on()
+        && (launch.routing.as_ref()).is_some_and(|r| r.plan.stamp.protected.is_some());
+    for _ in 0..3 {
+        path_still(launch)?;
+        let read = std::time::Instant::now();
+        #[cfg(test)]
+        crate::sessions::test_hooks::PATH_READ.with_borrow_mut(|hook| {
+            if let Some(hook) = hook {
+                hook();
+            }
+        });
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        if !checked || read.elapsed() < std::time::Duration::from_secs(1) {
+            return Ok(sessions);
+        }
+    }
+    Err("seat changed before failover could commit; retry".into())
 }
 
 /// The path result for the running seat `id`. It reads git: ask before the registry lock.

@@ -358,13 +358,27 @@ fn bot_that_the_user_tagged_or_named_comes_after_the_row() {
     assert_eq!(w.model(&security), "gpt-6.1-sol");
 }
 
+/// Work with a fallback goes to the fallback, not to a bot that nobody asked for.
+#[test]
+fn bot_that_nobody_asked_for_does_not_come_before_the_fallback() {
+    for id in ["code", "small", "stuck"] {
+        let mut w = builder();
+        w.pools = vec![pool("claude:own", 90)];
+        w.bots = vec![bot_with("haiku", "claude", "haiku", &[])];
+        let astra = changed(id, json!({"models": [model("codex", "astra")]}));
+        let got = w.by(&astra).map(|d| d.stamp.bot);
+        assert!(got.is_err(), "{id}: {got:?}");
+    }
+}
+
 /// More room, a better plan or another agent never lifts a model over the models of the row.
 #[test]
 fn bot_outside_the_row_ranks_after_the_row() {
     let mut w = builder();
     w.pools = vec![pool("claude:own", 90), pool("codex:own", 5)];
     w.bots = vec![bot_with("haiku", "claude", "haiku", &[])];
-    let astra = changed("code", json!({"models": [model("codex", "astra")]}));
+    // Nothing comes after this row, so the bot stays as the last one.
+    let astra = changed("other", json!({"models": [model("codex", "astra")]}));
     let got = w.by(&astra).unwrap();
     assert_eq!(got.stamp.model.as_deref(), Some("gpt-6-astra"));
     assert_eq!(got.ranked[1].key.bot.as_deref(), Some("haiku"));

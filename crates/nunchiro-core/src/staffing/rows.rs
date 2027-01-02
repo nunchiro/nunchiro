@@ -1,5 +1,6 @@
 //! The table of models for each kind of work: the shipped rows, the rows that the user changed, and the default for work
 //! without a kind. Pure: settings in, rows out. The words of the rows are the kinds of `ledger::work`.
+use super::makers::orchestrator;
 use crate::team::{LEVELS_KEY, Level, readable_levels};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -197,8 +198,13 @@ pub(super) fn strong(agent: &str, model: Option<&str>) -> bool {
 /// The family is the last word before the version: `gpt-6-astra`, `claude-opus-5-6[1m]`. A word after the family names
 /// another model: `gpt-6-astra-mini`.
 fn of_family(model: &str, family: &str) -> bool {
-    let name = model.split('[').next().unwrap_or(model);
-    let version = |part: &str| part.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let (name, tag) = model.split_once('[').unwrap_or((model, "]"));
+    // Only a closed tag at the end is no part of the name.
+    if tag.split_once(']').is_none_or(|(_, rest)| !rest.is_empty()) || orchestrator(name) {
+        return false;
+    }
+    let version =
+        |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit() || c == '.');
     name.rsplit('-').find(|part| !version(part)) == Some(family)
 }
 
@@ -211,6 +217,11 @@ fn shipped(id: &str) -> &'static Shipped {
 }
 
 fn read(id: &str, value: &Value) -> Result<Stored, String> {
+    read_after(id, value, &[])
+}
+
+/// `before`: models that the row had already. They are not judged again.
+fn read_after(id: &str, value: &Value, before: &[Model]) -> Result<Stored, String> {
     let bad = |why: String| format!("{ROW_PREFIX}{id}: {why}");
     // Serde would also read a plain list.
     if !value.is_object() {
@@ -231,7 +242,8 @@ fn read(id: &str, value: &Value) -> Result<Stored, String> {
         if row.models[..at].contains(model) {
             return Err(bad(format!("{} is there twice", model.key())));
         }
-        if STRONG_ROWS.contains(&id) && !strong(&model.agent, Some(name)) {
+        let judged = STRONG_ROWS.contains(&id) && !before.contains(model);
+        if judged && !strong(&model.agent, Some(name)) {
             return Err(bad(format!("{name} is not strong enough for this work")));
         }
     }
@@ -328,6 +340,21 @@ pub fn resolve(model: &str, listed: &[String]) -> Option<String> {
         .filter(|slug| named(model, slug))
         .max_by_key(|slug| version(slug))
         .cloned()
+}
+
+/// The check of a save over what is `stored` now. A rule can become stricter after a row was stored, and one old row must
+/// not block all other settings. The use of a row judges every model of it.
+pub(crate) fn check_save(key: &str, value: &Value, stored: Option<&Value>) -> Result<(), String> {
+    let id = key.strip_prefix(ROW_PREFIX);
+    if id.is_some() && stored == Some(value) {
+        return Ok(());
+    }
+    let known = id.filter(|id| SHIPPED.iter().any(|row| row.0 == *id));
+    let (Some(id), Some(stored), false) = (known, stored, value.is_null()) else {
+        return super::check_feature(key, value);
+    };
+    let before = Stored::deserialize(stored).map_or(vec![], |row| row.models);
+    read_after(id, value, &before).map(drop)
 }
 
 /// The check before Settings writes a row or the default. The cells of an own default are checked as `team.levels` is.

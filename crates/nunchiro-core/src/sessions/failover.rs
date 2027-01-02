@@ -760,7 +760,7 @@ fn precheck_replacement(
         }
         super::launch_plan::standalone_plan(sessions, prepared, plan.owner_move)?;
     }
-    Ok(())
+    super::launch_plan::bot_still(prepared)
 }
 
 /// TOCTOU re-check + atomic stop-old / start-new / reseat under `registry.lock()` -> `ledger::CHANGE`.
@@ -770,10 +770,7 @@ fn commit_failover(
     plan: &Plan,
     prepared: &mut Launch,
 ) -> Response {
-    super::launch_plan::path_still(prepared)?;
-    let mut sessions = registry
-        .lock()
-        .map_err(|_| "session registry unavailable".to_string())?;
+    let mut sessions = super::launch_plan::lock_with_path(registry, prepared)?;
     if sessions.stopped() {
         return Err("core is stopping; nothing starts".into());
     }

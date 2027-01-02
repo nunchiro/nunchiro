@@ -34,10 +34,14 @@ fn vendor(word: &str) -> Maker {
     }
 }
 
-/// A model id Antigravity reports, to its maker. An orchestrator id may route to another vendor's model, so it
-/// names none.
+/// An orchestrator of Antigravity may route to another vendor's model.
+pub(super) fn orchestrator(model: &str) -> bool {
+    model.starts_with("gemini-pro-orchestrator")
+}
+
+/// A model id Antigravity reports, to its maker. An orchestrator names none.
 fn antigravity(model: &str) -> Maker {
-    if model.starts_with("gemini-pro-orchestrator") {
+    if orchestrator(model) {
         Maker::unknown()
     } else if model.starts_with("gemini-") {
         known(GOOGLE)

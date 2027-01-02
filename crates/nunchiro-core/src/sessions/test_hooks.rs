@@ -51,6 +51,8 @@ thread_local! {
     pub(super) static IN_REFRESH: std::cell::Cell<Option<(usize, BeforeStaffedStart)>> = const { std::cell::Cell::new(None) };
     // Runs when an account change moves the seat; the move fails with the text that it gives.
     pub(super) static SEAT_STAYS: std::cell::Cell<Option<Box<dyn FnOnce() -> String>>> = const { std::cell::Cell::new(None) };
+    // Runs in `lock_with_path` after each path result, before the lock that uses it.
+    pub(super) static PATH_READ: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
     // Forces `handoff_finish` to fail after reseat in stop-first item hand-off tests to prove rollback + event recording.
     pub(super) static FORCE_HANDOFF_FINISH_ERR: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
 }

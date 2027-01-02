@@ -204,7 +204,7 @@ fn recheck_model_only(
     recheck_caller_live(sessions, auth)?;
     let meta = sessions.entry(id)?.meta.clone();
     let ledger = Ledger::open(&sessions.home);
-    let task = ledger.of_seat(id).filter(|t| t.closed.is_none());
+    let task = ledger.standing(id)?;
     let place_path = task
         .as_ref()
         .map_or_else(|| meta.project.clone(), |t| t.place.clone());
@@ -271,7 +271,7 @@ fn build_plan(
     }
     let home = sessions.home.clone();
     let ledger = Ledger::open(&home);
-    let task = ledger.of_seat(id).filter(|t| t.closed.is_none());
+    let task = ledger.standing(id)?;
     let place_path = task
         .as_ref()
         .map_or_else(|| meta.project.clone(), |t| t.place.clone());
@@ -293,7 +293,7 @@ fn build_plan(
         auth,
         &meta,
         task.as_ref(),
-        &ledger.place(&place_path),
+        &ledger.try_place(&place_path)?,
         agent,
         account,
         model.as_deref(),
@@ -315,7 +315,7 @@ fn build_plan(
     }
     let read_only = super::start::lineage_vaulted(&sessions, id)
         || sessions.launched_read_only(id)
-        || ledger.seats_read_only(&[id.to_string()]);
+        || ledger.seats_read_only(&[id.to_string()])?;
     let (launch, carried_args) = build_failover_launch(
         &sessions,
         auth,
@@ -788,7 +788,7 @@ fn commit_failover(
     let place_path = task
         .map(|t| t.place.clone())
         .unwrap_or_else(|| meta.project.clone());
-    let place = ledger.place(&place_path);
+    let place = ledger.try_place(&place_path)?;
     check_caller(&sessions, auth, &meta, task, &place_path)?;
     check_account_authority(&sessions, auth, &plan.target_account, &place)?;
     let is_owner = matches!(auth, Authority::Owner);

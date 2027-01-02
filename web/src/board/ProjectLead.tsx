@@ -210,8 +210,8 @@ export function ProjectWayCard({
 }) {
   const team = useTeam(core, true);
   const lead = leadOf(team, placeOfProject(team, project));
-  const { tasks, place } = useTasks(core, lead ? project : null, !!lead, sessions);
-  const empty = !!lead && !hasCards && tasks.length === 0;
+  const { tasks, place, unread } = useTasks(core, lead ? project : null, !!lead, sessions);
+  const empty = !!lead && !unread && !hasCards && tasks.length === 0;
   const roles = useRoles(core, empty);
   if (!empty) return null;
   return (

@@ -453,33 +453,16 @@ impl Sessions {
     pub(super) fn settle_acp_loads(&mut self, settled: Vec<(String, bool)>) -> bool {
         let mut changed = false;
         for (id, loaded) in settled {
-            if let Some(prior) = self.close_hold.acp_loading.remove(&id)
-                && loaded
-            {
-                // R2-MF-3: the loaded run takes the seats of the runs it continues, as a PTY resume does at its spawn
-                // (`reseat_resumed`), so one writer per task (K4) and the close guard (K9) follow it.
-                // Skip any prior seat on a task that `handoff_send` already reseated to `id` to avoid duplicate seats.
-                let ledger = crate::ledger::Ledger::open(&self.home);
-                let unseated_prior: Vec<String> = match ledger.list() {
-                    Ok(tasks) => prior
-                        .iter()
-                        .filter(|old| {
-                            !tasks.iter().any(|t| {
-                                t.seats.iter().any(|s| s.session == id)
-                                    && t.seats.iter().any(|s| &s.session == *old)
-                            })
-                        })
-                        .cloned()
-                        .collect(),
-                    Err(_) => prior.clone(),
-                };
-                if !unseated_prior.is_empty() {
-                    let read_only =
-                        self.launched_read_only(&id) || ledger.seats_read_only(&unseated_prior);
-                    if let Err(e) = ledger.reseat(&unseated_prior, &id, read_only) {
-                        eprintln!("session {id}: ledger seat not moved: {e}");
-                    }
-                }
+            let Some(prior) = self.close_hold.acp_loading.get(&id).cloned() else {
+                continue;
+            };
+            // Until the seat is moved, the old rows and the hold on them stay; the next pass tries again.
+            if loaded && let Err(e) = self.move_seats(&prior, &id) {
+                eprintln!("session {id}: ledger seat not moved yet: {e}");
+                continue;
+            }
+            self.close_hold.acp_loading.remove(&id);
+            if loaded {
                 for old in prior {
                     if let Err(e) = remove_hooks(&self.home, &old) {
                         eprintln!("old hook cleanup failed: {e}");
@@ -490,6 +473,18 @@ impl Sessions {
             }
         }
         changed
+    }
+    /// R2-MF-3: the loaded run `id` takes the seats of the runs it continues, as a PTY resume does at its spawn
+    /// (`reseat_resumed`), so one writer per task (K4) and the close guard (K9) follow it. A prior seat on a task that
+    /// `handoff_send` already reseated to `id` is skipped: no duplicate seats.
+    fn move_seats(&self, prior: &[String], id: &str) -> Result<(), String> {
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let now = ledger.snapshot()?;
+        let sits = |t: &crate::ledger::Task, on: &str| t.seats.iter().any(|s| s.session == on);
+        let taken = |old: &String| now.tasks().iter().any(|t| sits(t, id) && sits(t, old));
+        let prior: Vec<String> = prior.iter().filter(|old| !taken(old)).cloned().collect();
+        let read_only = self.launched_read_only(id) || now.seats_read_only(&prior);
+        ledger.reseat(&prior, id, read_only)
     }
 }
 pub(super) fn ended_marker(home: &Path, id: &str) -> PathBuf {
@@ -593,7 +588,7 @@ fn pump_acp_entry(
     let Some(acp) = entry.acp.as_mut() else {
         return Ok(false);
     };
-    let (allow_full, ledger) = (tick.allow_full, tick.ledger.as_ref());
+    let (allow_full, ledger) = (tick.allow_full, tick.ledger.as_deref());
     let cap = acp_cap(&tick.caps, &entry.meta.id, acp);
     let linked = entry.linked.as_deref();
     let auto_rule = acp_auto_rule_with(settings, home, &entry.meta, linked, cap, ledger);
@@ -733,7 +728,9 @@ pub(super) fn acp_auto_rule_with(
     }
     let ro = match ledger {
         Some(snap) => snap.seats_read_only(std::slice::from_ref(&meta.id)),
-        None => crate::ledger::Ledger::open(home).seats_read_only(std::slice::from_ref(&meta.id)),
+        None => crate::ledger::Ledger::open(home)
+            .seats_read_only(std::slice::from_ref(&meta.id))
+            .unwrap_or(true),
     };
     !ro
 }

@@ -1,0 +1,1 @@
+- When a small file of a project's room cannot be read (who has read what, the pins, the names), Nunchiro no longer writes over it. The messages still show, and a change is refused with the name of the file.

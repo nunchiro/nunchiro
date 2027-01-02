@@ -736,7 +736,7 @@ fn removing_a_teammate_ends_its_seat_and_switches_its_schedules_off() {
     let mut core = reg.lock().unwrap();
     assert!(core.session_of(&seat).is_err(), "the seat's row is gone");
     // Look 1117 v13 Home S3-1: its room lines still name it.
-    let names = crate::room::Log::open(&home, &room).names();
+    let names = crate::room::Log::open(&home, &room).names().unwrap();
     assert_eq!(names.get(&seat).map(String::as_str), Some("Lister"));
     let switched: Vec<(String, bool)> = core
         .schedules

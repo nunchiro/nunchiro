@@ -260,7 +260,11 @@ fn read_all(f: &mut Fix, seat: &str, total: usize) -> usize {
         assert!(!page.is_empty(), "nothing after {}", ids.len());
         ids.extend(page.iter().map(|m| m["id"].as_str().unwrap().to_string()));
         let notices = f.core.entries[seat].meta.send_queue.len();
-        let kept = (notices, f.core.room.due.contains(seat), log.has_read(&last));
+        let kept = (
+            notices,
+            f.core.room.due.contains(seat),
+            log.has_read(&last).unwrap(),
+        );
         let left = total - ids.len();
         if left == 0 {
             assert_eq!(read.get("more"), None);

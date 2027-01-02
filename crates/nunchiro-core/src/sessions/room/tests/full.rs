@@ -471,3 +471,105 @@ fn a_notice_from_an_older_limit_hides_no_new_one() {
     let told = room.log.find(|m| m.kind == Kind::Cap).unwrap();
     assert_eq!(told.len(), 2, "the old one and one for this limit");
 }
+/// A file of the room that cannot be read is an error, and no change writes over it. The messages still show.
+#[test]
+fn an_unreadable_room_file_is_kept_and_named() {
+    type Act = fn(&Log) -> Result<(), String>;
+    let table: [(&str, Act); 4] = [
+        ("cursors.json", |log| log.check("lead").map(drop)),
+        ("cursors.json", |log| log.reached(&["s1".into()])),
+        ("pins.json", |log| log.pin("m2", true).map(drop)),
+        ("names.json", |log| log.name_seat("gone", "Inbox")),
+    ];
+    let mut f = Fix::new("unread-files");
+    let project = f.home.join("p");
+    fs::create_dir_all(&project).unwrap();
+    let log = Log::open(&f.home, &project);
+    for body in ["one", "two", "three"] {
+        log.add(draft(PERSON, body, By::Person)).unwrap();
+    }
+    for (name, change) in &table {
+        let file = log.dir().join(name);
+        change(&log).unwrap();
+        let good = fs::read(&file).unwrap();
+        // Also a whole state with something after it: the next change would drop that.
+        for bad in [[&good[..], b"{}"].concat(), b"{ not json".to_vec()] {
+            fs::write(&file, &bad).unwrap();
+            let why = change(&log).unwrap_err();
+            assert!(why.contains(name), "{why}");
+            assert_eq!(fs::read(&file).unwrap(), bad);
+        }
+        let read = Request::RoomRead {
+            project: Some(project.clone()),
+            since: None,
+            log: None,
+        };
+        let Ok(Reply::RoomRead { messages, .. }) = f.core.handle(read) else {
+            panic!("{name}: no messages")
+        };
+        assert_eq!(messages.len(), 3, "{name}");
+        let marked = || crate::store::unread::list(&f.home);
+        assert!(marked()[0].file.ends_with(name), "{:?}", marked());
+        fs::write(&file, good).unwrap();
+        change(&log).unwrap();
+        assert_eq!(marked(), []);
+    }
+    // A log whose identity is not known is no new log: the read positions stay.
+    let cursors = log.dir().join("cursors.json");
+    let good = fs::read(&cursors).unwrap();
+    for (name, change) in &table[..2] {
+        for reads in 0..20 {
+            let file = log.dir().join("log.jsonl");
+            crate::store::FAIL_READ.set(Some((file, reads, 2)));
+            let done = change(&log);
+            if !crate::store::read_failed() {
+                break;
+            }
+            assert!(done.is_err(), "{name}, read {reads}");
+            assert_eq!(fs::read(&cursors).unwrap(), good, "{name}, read {reads}");
+        }
+    }
+    // A line that cannot be read is counted; the others show.
+    let mut all = fs::read_to_string(log.dir().join("log.jsonl")).unwrap();
+    all.push_str("not json\n");
+    fs::write(log.dir().join("log.jsonl"), all).unwrap();
+    assert_eq!(log.read().unwrap().len(), 3);
+    let marks = || crate::store::unread::list(&f.home);
+    assert_eq!(marks()[0].lines, Some(1));
+    // Another read of the same log is no news for the window, and a change of the read positions reads no line.
+    let moved = crate::store::unread::moved();
+    log.read().unwrap();
+    log.reached(&["s1".into()]).unwrap();
+    assert_eq!(marks()[0].lines, Some(1));
+    assert_eq!(crate::store::unread::moved(), moved);
+    // The mark goes when the line is repaired in the same file, and when the user moves a bad log away.
+    let file = log.dir().join("log.jsonl");
+    let bad = fs::read_to_string(&file).unwrap();
+    let line = bad.lines().next().unwrap().replace("\"m1\"", "\"m4\"");
+    fs::write(&file, bad.replace("not json", &line)).unwrap();
+    assert_eq!(log.read().unwrap().len(), 4);
+    assert_eq!(crate::store::unread::list(&f.home), []);
+    fs::write(&file, &bad).unwrap();
+    log.read().unwrap();
+    fs::remove_file(&file).unwrap();
+    assert_eq!(log.read().unwrap().len(), 0);
+    assert_eq!(crate::store::unread::list(&f.home), []);
+}
+
+/// A torn line that gets its missing end in place starts with the same bytes as before.
+#[test]
+fn a_torn_line_that_is_completed_in_place_leaves_no_mark() {
+    let f = Fix::new("torn-line");
+    let project = f.home.join("p");
+    fs::create_dir_all(&project).unwrap();
+    let log = Log::open(&f.home, &project);
+    log.add(draft(PERSON, "one", By::Person)).unwrap();
+    let file = log.dir().join("log.jsonl");
+    let good = fs::read_to_string(&file).unwrap();
+    fs::write(&file, format!("{}\n", &good[..good.len() / 2])).unwrap();
+    assert_eq!(log.read().unwrap().len(), 0);
+    assert_eq!(crate::store::unread::list(&f.home)[0].lines, Some(1));
+    fs::write(&file, &good).unwrap();
+    assert_eq!(log.read().unwrap().len(), 1);
+    assert_eq!(crate::store::unread::list(&f.home), []);
+}

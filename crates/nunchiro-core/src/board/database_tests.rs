@@ -63,6 +63,27 @@ fn a_card_and_its_task_are_one_save() {
     assert!(task().is_some());
 
     let saves = store.read().saves;
+    ask(put(None, "With its task")).unwrap();
+    assert_eq!(store.read().saves, saves + 1, "also a new card");
+    let made = persistence::Disk::load(&home).unwrap().manual.remove(1);
+    let listed = Ledger::open(&home).list().unwrap();
+    assert!(listed.iter().any(|t| t.id == made.id));
+    // A finished card that is deleted: its closed task stays whole beside the list.
+    let done = persistence::Disk::load(&home).unwrap().columns;
+    let done = done.into_iter().find(|c| c.states.contains(&State::Done));
+    ask(BoardReq::BoardMove {
+        id: made.id.clone(),
+        column: done.unwrap().id,
+    })
+    .unwrap();
+    ask(BoardReq::BoardDelete {
+        id: made.id.clone(),
+    })
+    .unwrap();
+    let left = store.read().old_tasks().unwrap();
+    assert!(left.iter().any(|t| t["id"] == made.id.as_str()));
+
+    let saves = store.read().saves;
     ask(BoardReq::BoardDelete { id: id.clone() }).unwrap();
     assert!(task().is_none() && persistence::Disk::load(&home).unwrap().manual.is_empty());
     assert_eq!(store.read().saves, saves + 1, "one save for both");
@@ -206,15 +227,6 @@ fn a_stop_leaves_each_change_whole_or_not_there() {
     for (at, save) in placed.chain((0..24).map(|n| ("", n + 1))) {
         let dir = tempfile::tempdir().unwrap();
         let home = fs::canonicalize(dir.path()).unwrap();
-        title(&home, 0);
-        // A plan file says only the hash of its project: the move knows the project by its task.
-        Ledger::open(&home)
-            .make(&home, None, "Base", &[], false, 1)
-            .unwrap();
-        road(&home, &["stage", "add", "Next"]);
-        for half in ["prepare", "finish"] {
-            database::move_home(&home, half).unwrap();
-        }
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "--ignored", "--nocapture"])
             .arg("board::database_tests::the_process_that_is_stopped")
@@ -260,6 +272,16 @@ fn the_process_that_is_stopped() {
     let Some(home) = std::env::var_os("STORE_DIR").map(std::path::PathBuf::from) else {
         return;
     };
+    // Not in the process that looks afterwards: its check of the Board files would open the database again.
+    title(&home, 0);
+    // A plan file says only the hash of its project: the move knows the project by its task.
+    Ledger::open(&home)
+        .make(&home, None, "Base", &[], false, 1)
+        .unwrap();
+    road(&home, &["stage", "add", "Next"]);
+    for half in ["prepare", "finish"] {
+        database::move_home(&home, half).unwrap();
+    }
     let _running = database::start(&home).unwrap();
     for n in 1..240 {
         change(&home, n);

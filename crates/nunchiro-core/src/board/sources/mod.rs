@@ -141,7 +141,7 @@ fn fingerprint(home: &Path, state: &Home) -> u64 {
             .hash(&mut h);
     }
     if let Ok(Some(db)) = crate::database::of(home) {
-        db.read().n.hash(&mut h);
+        db.read().saves.hash(&mut h);
     }
     for d in &state.declarations {
         d.name.hash(&mut h);

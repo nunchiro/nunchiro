@@ -1,6 +1,6 @@
 //! Key steps that no request tells: what a worker really runs with, and the real merge of a linked pull request. The core
 //! compares what it sees with the last row, so no start, switch or merge can go by without one.
-use crate::{machines::health::machine_id, pr_live, sessions::Sessions};
+use crate::machines::health::machine_id;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -13,17 +13,9 @@ type Merges = BTreeMap<(String, u32), Value>;
 /// What the last look compared. The same again needs no look at the tasks.
 static LAST: Mutex<Option<(PathBuf, i64, Runs, Merges)>> = Mutex::new(None);
 
-/// Every few seconds, never under the lock of the registry while it saves.
-pub(crate) fn look(registry: &Mutex<Sessions>) {
-    let Ok((home, runs)) = registry.lock().map(|s| (s.home().to_path_buf(), s.runs())) else {
-        return;
-    };
-    if let Err(e) = note(&home, runs, pr_live::merges()) {
-        eprintln!("history of the tasks: {e}");
-    }
-}
-
-fn note(home: &Path, runs: Runs, merges: Merges) -> Result<(), String> {
+/// Every few seconds and not under the lock of the registry. `runs`: what each live agent runs with, by session.
+/// `merges`: `pr_live::merges`.
+pub(crate) fn note(home: &Path, runs: Runs, merges: Merges) -> Result<(), String> {
     // A database that cannot be opened is said elsewhere.
     let Ok(Some(db)) = super::of(home) else {
         return Ok(());

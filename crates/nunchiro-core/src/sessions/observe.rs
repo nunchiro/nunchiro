@@ -1157,6 +1157,26 @@ fn own_home(home: &Path, meta: &crate::api::Session) -> Option<PathBuf> {
     (canary || cwd == crate::team::Team::open(home).home()).then_some(cwd)
 }
 
+/// What each live agent runs with now, for the history of its task. Claude Code and Codex name the exact model in their
+/// transcript, so before the first answer nothing is said about them.
+pub(crate) fn runs(sessions: &Sessions) -> Vec<(String, serde_json::Value)> {
+    let live = sessions.entries.values().filter(|e| e.agent_live());
+    let run = |e: &Entry| {
+        let (meta, ran) = (&e.meta, e.observer.ran.clone());
+        let exact = matches!(meta.kind, AgentKind::Claude | AgentKind::Codex);
+        let asked = || Some((meta.model.clone().filter(|_| !exact)?, None));
+        let (model, effort) = ran.or_else(asked)?;
+        let run = serde_json::json!({
+            "session": meta.id,
+            "model": model,
+            "effort": effort.or_else(|| meta.effort.clone()),
+            "permission": start::own_mode_of(meta),
+        });
+        Some((meta.id.clone(), run))
+    };
+    live.filter_map(run).collect()
+}
+
 /// A background agent can finish without another line in the parent transcript.
 pub(crate) struct ChildCheck {
     id: String,

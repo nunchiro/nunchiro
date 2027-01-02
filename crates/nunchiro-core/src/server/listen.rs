@@ -522,7 +522,16 @@ pub(super) fn observer_jobs(
             let mut sessions = registry.lock().ok()?;
             child.apply(&mut sessions);
         }
-        crate::database::steps::look(registry);
+        let (home, runs) = {
+            let sessions = registry.lock().ok()?;
+            (
+                sessions.home().to_path_buf(),
+                crate::sessions::runs(&sessions),
+            )
+        };
+        if let Err(e) = crate::database::steps::note(&home, runs, crate::pr_live::merges()) {
+            eprintln!("history of the tasks: {e}");
+        }
         *child_check = std::time::Instant::now();
     }
     let mut sessions = registry.lock().ok()?;

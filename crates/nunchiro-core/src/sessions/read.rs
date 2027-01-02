@@ -323,25 +323,6 @@ impl Sessions {
             .values()
             .any(|e| e.meta.state == SessionState::Running && f(&e.meta))
     }
-    /// What each live agent runs with now, for the history of its task. Claude Code and Codex name the exact model in
-    /// their transcript, so before the first answer nothing is said about them.
-    pub(crate) fn runs(&self) -> Vec<(String, serde_json::Value)> {
-        let live = self.entries.values().filter(|e| e.agent_live());
-        let run = |e: &super::Entry| {
-            let (meta, ran) = (&e.meta, e.observer.ran.clone());
-            let exact = matches!(meta.kind, AgentKind::Claude | AgentKind::Codex);
-            let asked = || Some((meta.model.clone().filter(|_| !exact)?, None));
-            let (model, effort) = ran.or_else(asked)?;
-            let run = serde_json::json!({
-                "session": meta.id,
-                "model": model,
-                "effort": effort.or_else(|| meta.effort.clone()),
-                "permission": super::start::own_mode_of(meta),
-            });
-            Some((meta.id.clone(), run))
-        };
-        live.filter_map(run).collect()
-    }
     pub(crate) fn home(&self) -> &Path {
         &self.home
     }

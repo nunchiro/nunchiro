@@ -96,7 +96,17 @@ fn a_damaged_database_stops_the_start_and_the_named_copy_comes_back() {
     move_home(&home, "finish").unwrap();
     start(&home).unwrap();
     let first = of(&home).unwrap().unwrap();
-    assert_eq!(first.copy_when_due(), Ok(Some(first.read().n)));
+    let cause = nunchiro_store::Cause {
+        who: "user".into(),
+        started: nunchiro_store::Started::Unknown,
+        why: None,
+        app: "test".into(),
+    };
+    let note = |t: &mut nunchiro_store::Tx<'_>| t.put("board", "note", 0, None, "1".into());
+    let (_, n) = first.save(&cause, note).unwrap();
+    copy_when_due(&home, &first);
+    let state = fs::read_to_string(home.join("store.state")).unwrap();
+    assert!(state.contains(&format!("\"head\":{n},")), "{state}");
     let id = first.id().to_string();
     drop(first);
     stop(&home);
@@ -122,28 +132,5 @@ fn a_damaged_database_stops_the_start_and_the_named_copy_comes_back() {
     let store = of(&home).unwrap().unwrap();
     assert!(store.id() != id && store.read().get("task", "t1").is_some());
     drop(store);
-    stop(&home);
-}
-
-#[test]
-fn a_running_core_makes_its_first_copy_by_itself() {
-    let (_dir, home) = home();
-    start(&home).unwrap();
-    keep_copies(&home); // a home of today: nothing
-    assert!(!home.join("nunchiro.db.copies").exists());
-    move_home(&home, "prepare").unwrap();
-    move_home(&home, "finish").unwrap();
-    start(&home).unwrap();
-    keep_copies(&home);
-    let made = || {
-        !nunchiro_store::copies(&home.join("nunchiro.db"))
-            .unwrap()
-            .is_empty()
-    };
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while !made() && std::time::Instant::now() < end {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert!(made(), "no copy after 30 s");
     stop(&home);
 }

@@ -76,10 +76,7 @@ pub(crate) fn keep_copies(home: &Path) {
     let (home, store) = (home.to_path_buf(), Arc::downgrade(&store));
     let run = move || {
         while let Some(store) = store.upgrade() {
-            let head = store.copy_when_due();
-            if let Err(e) = head.and_then(|n| n.map_or(Ok(()), |n| known_head(&home, n))) {
-                eprintln!("copy of the task database: {e}");
-            }
+            copy_when_due(&home, &store);
             drop(store);
             std::thread::sleep(std::time::Duration::from_secs(600));
         }
@@ -89,6 +86,12 @@ pub(crate) fn keep_copies(home: &Path) {
         .spawn(run);
     if let Err(e) = made {
         eprintln!("copies of the task database: {e}");
+    }
+}
+fn copy_when_due(home: &Path, store: &Store) {
+    let head = store.copy_when_due();
+    if let Err(e) = head.and_then(|n| n.map_or(Ok(()), |n| known_head(home, n))) {
+        eprintln!("copy of the task database: {e}");
     }
 }
 /// Puts a copy back, for the owner and with the core stopped.

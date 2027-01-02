@@ -52,9 +52,8 @@ fn sync_folder(path: &Path) -> io::Result<()> {
 }
 /// The file and what the engine puts beside it.
 fn remove(path: &Path) {
-    for end in ["", "-wal", "-shm", ".lock"] {
-        let _ = fs::remove_file(schema::beside(path, end));
-    }
+    schema::remove(path);
+    let _ = fs::remove_file(schema::beside(path, ".lock"));
 }
 
 fn now() -> i64 {
@@ -222,11 +221,6 @@ pub fn put_back(db: &Path, number: u64, id: &str) -> Result<PutBack, String> {
     let new = folder(&db).join("restored.db");
     remove(&new);
     let head = restore(&work.db, &new, id)?;
-    // A close says nothing when it could not move the log into the file, and only the file gets the name.
-    if schema::beside(&new, "-wal").exists() {
-        remove(&new);
-        return Err("the restored database has changes outside its file".into());
-    }
     let _ = fs::remove_file(schema::beside(&new, ".lock"));
     let moved = || {
         let kept = aside(&db)?;

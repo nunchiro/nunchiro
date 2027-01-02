@@ -41,9 +41,9 @@ fn full(dir: &Path) -> (Store, PathBuf) {
     let db = Connection::open(&path).unwrap();
     db.execute_batch(
         "INSERT INTO project VALUES ('p1', 'folder', '/p', '/p');
-         INSERT INTO line VALUES ('task-archive.jsonl', 0, 'damaged', 'p1', x'FF00');
+         INSERT INTO line VALUES ('task-archive.jsonl', 0, 'damaged', 1, 'p1', x'FF00');
          INSERT INTO words VALUES (1, 1, 1, 'user', NULL, 'owner', 'task', 'a', 'note', 'Grüße', 1, NULL);
-         INSERT INTO to_send VALUES ('e1', 'legacy', 's1', 'line', 5, 'waiting', 0);",
+         INSERT INTO to_send VALUES ('e1', 0, 'legacy', 's1', 'line', 5, 'waiting', 0);",
     )
     .unwrap();
     drop(db);

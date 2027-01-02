@@ -484,8 +484,12 @@ impl Launch {
                 self.restrict_to_vault();
             }
             self.no_mcp |= row.no_mcp;
-            self.read_only |=
-                row.read_only || super::super::claude_modes::restart_is_read_only(sessions, old);
+            let read_only = super::super::claude_modes::restart_is_read_only(sessions, old);
+            if !shell {
+                let unread = read_only.as_ref().err().cloned();
+                self.runtime.unread = unread.or(self.runtime.unread.take());
+            }
+            self.read_only |= row.read_only || read_only.unwrap_or(!shell);
             // No other mode of Codex keeps a read-only sandbox.
             if self.read_only && row.kind == AgentKind::Codex {
                 (self.limit.read_only, self.limit.cap) = (true, Ask);

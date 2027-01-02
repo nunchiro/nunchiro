@@ -120,7 +120,12 @@ pub(super) fn publish(
 
 /// The tick's hook: board.json as observed, board.toml's columns and the integration cards. The first call
 /// registers the integration source worker, so items appear after a restart before any board read.
-pub(super) fn refresh<'a>(home: &Path, disk: &mut Disk, sessions: impl FnOnce() -> &'a [Session]) {
+/// While the tasks cannot be read, the items published last stay.
+pub(super) fn refresh<'a>(
+    home: &Path,
+    disk: &mut Disk,
+    sessions: impl FnOnce() -> &'a [Session],
+) -> Result<(), String> {
     let pruned = prune(home, disk);
     let due = CURRENT
         .lock()
@@ -135,7 +140,7 @@ pub(super) fn refresh<'a>(home: &Path, disk: &mut Disk, sessions: impl FnOnce() 
         .get(home)
         != Some(&sources);
     if due || pruned || moved {
-        publish(home, cards(home, disk, sessions), &disk.resolved);
+        publish(home, cards(home, disk, sessions)?, &disk.resolved);
         // The key read before the merge: a change the worker merges while this publishes is then still unpublished
         // (one extra publish at most), never recorded as published without being in it.
         PUBLISHED_SOURCES
@@ -143,6 +148,7 @@ pub(super) fn refresh<'a>(home: &Path, disk: &mut Disk, sessions: impl FnOnce() 
             .unwrap_or_else(|e| e.into_inner())
             .insert(home.to_path_buf(), sources);
     }
+    Ok(())
 }
 /// S9 r3: the sources' key at each home's last publish.
 static PUBLISHED_SOURCES: Mutex<BTreeMap<PathBuf, super::sources::Key>> =
@@ -212,7 +218,11 @@ fn prune(home: &Path, disk: &mut Disk) -> bool {
     true
 }
 
-fn cards<'a>(home: &Path, disk: &Disk, sessions: impl FnOnce() -> &'a [Session]) -> Vec<Decision> {
+fn cards<'a>(
+    home: &Path,
+    disk: &Disk,
+    sessions: impl FnOnce() -> &'a [Session],
+) -> Result<Vec<Decision>, String> {
     let mut view = Disk {
         columns: disk.columns.clone(),
         config_stamp: disk.config_stamp.clone(),
@@ -232,7 +242,7 @@ fn cards<'a>(home: &Path, disk: &Disk, sessions: impl FnOnce() -> &'a [Session])
         .collect();
     let mut cards = vec![];
     let items_tasks = if crate::ledger::items_enabled(home) {
-        crate::ledger::Ledger::open(home).list().unwrap_or_default()
+        crate::ledger::Ledger::open(home).list()?
     } else {
         vec![]
     };
@@ -260,13 +270,13 @@ fn cards<'a>(home: &Path, disk: &Disk, sessions: impl FnOnce() -> &'a [Session])
     if home.join("board.toml").exists() {
         super::sources::merge(home, &columns, &mut cards);
     }
-    raised(&columns, &cards)
+    Ok(raised(&columns, &cards))
 }
 
 /// `board_resolve`: owner only (sessions are refused before this). Answers against the cards as they are now.
 pub fn resolve(home: &Path, sessions: &[Session], identity: &str, updated_at: u64) -> Response {
     let mut disk = Disk::load(home)?;
-    let raised = cards(home, &disk, || sessions);
+    let raised = cards(home, &disk, || sessions)?;
     let card = raised
         .iter()
         .find(|d| d.identity == identity)

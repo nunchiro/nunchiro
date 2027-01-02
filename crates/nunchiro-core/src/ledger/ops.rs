@@ -417,6 +417,11 @@ pub(crate) fn dispatch(
     }
 }
 
+/// For a reader that shows them: an error, not the narrowest rules, while the ledger cannot be read.
+fn stored_rules(ledger: &Ledger, place: Option<&Path>) -> Result<Option<Place>, String> {
+    place.map(|p| ledger.try_place(p)).transpose()
+}
+
 /// One ledger request. Git is read with no lock held; the registry is locked only to ask who the caller is and what
 /// each seat does now.
 pub(crate) fn serve(
@@ -718,10 +723,10 @@ pub(crate) fn serve(
                 .filter(|t| mine(t) && (ask.all || t.closed.is_none()))
                 .collect();
             let tasks = views(registry, &home, tasks, false)?;
-            let mut place = who.place.as_deref().map(|p| Place {
-                judge_found: judge_default(p),
-                ..ledger.place(p)
-            });
+            let mut place = stored_rules(&ledger, who.place.as_deref())?;
+            if let (Some(rules), Some(p)) = (&mut place, &who.place) {
+                rules.judge_found = judge_default(p);
+            }
             // An agent sends to the session that leads now, a bot's too. The window shows the user's choice.
             if let (Some(_), Some(p), Some(place)) = (&who.session, &who.place, &mut place) {
                 let s = lock()?;
@@ -744,7 +749,7 @@ pub(crate) fn serve(
             tasks[0].show(&home, package);
             return Ok(crate::api::Reply::Tasks {
                 tasks,
-                place: who.place.as_deref().map(|p| ledger.place(p)),
+                place: stored_rules(&ledger, who.place.as_deref())?,
             });
         }
         // Ticket 1095: the task's package, filled by the place's lead or the user only (threat 1: a worker seat never
@@ -1274,7 +1279,7 @@ pub(crate) fn serve(
             {
                 let sessions = lock()?;
                 let live = |s: &str| sessions.seat_now(s).live;
-                let brings = ledger.of_worktree(&path).is_some_and(|from| {
+                let brings = ledger.of_worktree(&path)?.is_some_and(|from| {
                     from.id != task.id
                         && from.seats.iter().any(|s| {
                             s.writes
@@ -1295,7 +1300,7 @@ pub(crate) fn serve(
             if who.session.is_some() && task.watch.breaker_open {
                 return Err(breaker::open_refusal(&task.id));
             }
-            goal::seat_gate(&ledger.place(&task.place), now)?;
+            goal::seat_gate(&ledger.try_place(&task.place)?, now)?;
             let session = ask.session.as_deref().ok_or("requires a session id")?;
             let (label, cwd) = lock()?.seat_place(session, &task.place)?;
             // A seat is read-only only when its launch is, or when the core staffed it from a role that does not write:

@@ -3,12 +3,13 @@
 // pointer is over the pane so nothing moves under it (needs 49). Never a decision queue item. Folder access (v1a-33)
 // and a holder after an update (V2-1b) keep their own lines in the pane; the core still marks those rows red.
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import type { CoreClient } from '../api';
+import type { CoreClient, UnreadFile } from '../api';
 import type { Key } from '../i18n';
 import { ErrorLine } from '../errors';
 import { INSTALL } from '../settings/onboarding/state';
 import { openExternal } from '../sandbox/link';
 import { openAgents } from '../settings/agents/open'; // V2-4b
+import { tilde } from '../settings/shell/Row';
 import type { Problem, Session } from '../types';
 import { handOff } from './conversation';
 import { causeText } from './problemCause';
@@ -70,7 +71,9 @@ export function ProblemCard({ t, core, session, connected, onReplaced, onOpen }:
   const { problem, hookless } = useSettled({ problem: now, hookless: nowHookless }, key, session?.id ?? '');
   useEffect(() => (setError(''), setMachine('')), [key]);
   const warning = useSyncExternalStore((f) => core.onAnySnapshot(f), () => core.designWarning);
-  const notice = warning && <span>{t(warning === 'unsaved' ? 'pnotes.err.hold' : 'pnotes.err.state')}</span>;
+  const unread = useSyncExternalStore((f) => core.onAnySnapshot(f), () => core.unreadFiles);
+  const lines = [...(warning ? [t(warning === 'unsaved' ? 'pnotes.err.hold' : 'pnotes.err.state')] : []), ...unread.map((u) => unreadText(t, u))];
+  const notice = lines.length > 0 && <span>{lines.join(' ')}</span>;
   if (notice && !problem) return <div className="problem-band" role="alert">{notice}</div>;
   if (hookless)
     return (
@@ -158,6 +161,19 @@ export function ProblemCard({ t, core, session, connected, onReplaced, onOpen }:
       <ErrorLine t={t} error={error} className="err" />
     </div>
   );
+}
+
+const UNREAD: Record<string, Key> = {
+  'ledger.json': 'unread.tasks',
+  'board.json': 'unread.board',
+  'cursors.json': 'unread.cursors',
+  'pins.json': 'unread.pins',
+  'names.json': 'unread.names',
+};
+function unreadText(t: T, { file: name, folder, lines }: UnreadFile) {
+  const file = t('unread.here', { file: name }); // another Mac can still be fine
+  if (lines) return t(lines === 1 ? 'unread.line' : 'unread.lines', { file, n: lines });
+  return `${t(UNREAD[name.split('/').pop()!] ?? 'unread.other', { file })} ${t('unread.help', { folder: tilde(folder) })}`;
 }
 
 /** The band appears, changes or goes only while the pointer is outside the pane, so the pane never moves under it;

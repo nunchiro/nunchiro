@@ -1,0 +1,3 @@
+- When Nunchiro cannot read its task records, it no longer treats them as empty. It starts no agent, closes no Lead and removes no worktree until the file can be read. Running agents keep working, and the file stays as it is.
+- One failed read no longer hides a stopped start, a reviewer or the seat of a resumed agent, and it never makes a resumed agent read-only for good.
+- The project roadmap says how many lines of the task archive cannot be read.

@@ -2,7 +2,108 @@
 
 use super::*;
 
+/// In-memory snapshot of `ledger.json` parsed once per snapshot or refresh pass.
+#[derive(Default)]
+pub struct LedgerSnapshot {
+    /// Nothing is known: no seat may write and no place may act by itself.
+    unreadable: bool,
+    tasks: Vec<Task>,
+    places: std::collections::BTreeMap<PathBuf, Place>,
+}
+
+impl LedgerSnapshot {
+    pub fn of_seat(&self, session: &str) -> Option<&Task> {
+        self.tasks
+            .iter()
+            .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == session))
+    }
+
+    /// The open task that uses the worktree at `path`.
+    pub(crate) fn of_worktree(&self, path: &Path) -> Option<&Task> {
+        let on = |t: &&Task| t.closed.is_none() && t.worktrees.iter().any(|w| w == path);
+        self.tasks.iter().find(on)
+    }
+    pub(crate) fn tasks(&self) -> &[Task] {
+        &self.tasks
+    }
+    pub(crate) fn writer_free(
+        &self,
+        path: &Path,
+        live: &dyn Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        let Some(task) = self.of_worktree(path) else {
+            return Ok(());
+        };
+        let waits = super::blockers(task, &self.tasks);
+        if !waits.is_empty() {
+            return Err(super::not_started(task, &waits));
+        }
+        super::one_writer(task, live)
+    }
+
+    pub(crate) fn unreadable(&self) -> bool {
+        self.unreadable
+    }
+
+    /// Whether the user named `session` the Lead of a place.
+    pub(crate) fn coordinates(&self, session: &str) -> bool {
+        self.coordinated_by(session).is_some()
+    }
+
+    pub(crate) fn coordinated_by(&self, session: &str) -> Option<PathBuf> {
+        let on = |p: &Place| p.coordinator.as_deref() == Some(session);
+        let found = self.places.iter().find(|(_, p)| on(p));
+        found.map(|(place, _)| place.clone())
+    }
+
+    pub fn seats_read_only(&self, prior: &[String]) -> bool {
+        if self.unreadable {
+            return true;
+        }
+        let held: Vec<&Seat> = self
+            .tasks
+            .iter()
+            .flat_map(|t| &t.seats)
+            .filter(|s| prior.contains(&s.session))
+            .collect();
+        !held.is_empty() && held.iter().all(|s| !s.writes)
+    }
+
+    pub fn place(&self, place: &Path) -> Place {
+        if self.unreadable {
+            return Place::unread();
+        }
+        self.places.get(place).cloned().unwrap_or_default()
+    }
+}
+
 impl Ledger {
+    pub fn load_snapshot(&self) -> LedgerSnapshot {
+        self.snapshot().unwrap_or_else(|_| LedgerSnapshot {
+            unreadable: true,
+            ..LedgerSnapshot::default()
+        })
+    }
+    /// One read for a decision that asks more than once: between two reads the second can fail or differ.
+    pub(crate) fn snapshot(&self) -> Result<LedgerSnapshot, String> {
+        let stored = self.read()?;
+        Ok(LedgerSnapshot {
+            tasks: stored.tasks,
+            places: stored.places,
+            unreadable: false,
+        })
+    }
+
+    /// What this place decided; the defaults until the user changes one. When the
+    /// ledger cannot be read, the narrowest rules: what starts or changes work asks `try_place` and refuses.
+    pub fn place(&self, place: &Path) -> Place {
+        self.try_place(place).unwrap_or_else(|_| Place::unread())
+    }
+    /// Fail-closed place lookup (returns Err if ledger.json is unreadable/corrupt).
+    pub fn try_place(&self, place: &Path) -> Result<Place, String> {
+        Ok(self.read()?.places.get(place).cloned().unwrap_or_default())
+    }
+
     /// One of the user's rules for a place (the switchboard in Settings > Team > How this place works), checked by
     /// `rule` before it is stored. Only the user's requests reach here (`ops`), never an agent's.
     pub fn set_rule(

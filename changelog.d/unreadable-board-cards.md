@@ -1,0 +1,2 @@
+- A card of the Board and its task change together. When one of them cannot be saved, Nunchiro says so and keeps the card.
+- The Board and Decisions keep what they showed last when the task records cannot be read.

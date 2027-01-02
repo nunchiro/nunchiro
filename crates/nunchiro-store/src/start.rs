@@ -27,9 +27,11 @@ pub(crate) fn history(files: &Files) -> Result<Vec<Fact>, String> {
     for task in items(tasks) {
         start.task(task)?;
     }
-    // The words of a deleted card stand only in its copy for Undo, which goes.
-    let deleted = files.docs.get("board.json").and_then(|b| b.get("deleted"));
-    for card in items(deleted).map(|d| &d["card"]) {
+    // The words of a deleted card stand only in its copy for Undo, which goes. An Undo of a Done card brings them back to
+    // the card alone, because it has no task any more.
+    let list = |name| items(files.docs.get("board.json").and_then(|b| b.get(name)));
+    let cards = list("manual").chain(list("deleted").map(|d| &d["card"]));
+    for card in cards {
         let (id, words) = (text(card, "id"), &card["words"]);
         let key = start.tasks.get(id).cloned().unwrap_or_else(|| id.into());
         start.card(&key, &words[0], &words[1])?;

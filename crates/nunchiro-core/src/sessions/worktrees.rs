@@ -635,7 +635,11 @@ impl WorktreePlan {
             self.excuse(loss.filter(|l| l.kept_on.as_deref() == Some(w.branch.as_str())));
         }
         let ledger = crate::ledger::Ledger::open(&self.home);
-        let mut proof = removing.and_then(|w| departure(&ledger, &w.path, Some(w)));
+        // Without the tasks nothing proves later that the work of this folder landed.
+        let mut proof = match removing.map(|w| departure(&ledger, &w.path, Some(w))) {
+            Some(Err(e)) => return (Err(e), None),
+            read => read.and_then(Result::ok).flatten(),
+        };
         let result = self.run();
         if let (Some(w), Some(p), Ok((_, _, None))) = (removing, &mut proof, &result) {
             p.removed(w);
@@ -1169,7 +1173,7 @@ impl WorktreePlan {
             && !Self::branch_exists(project, &branch);
         let base = if need_default_base {
             let configured = crate::ledger::Ledger::open(&self.home)
-                .place(project)
+                .try_place(project)?
                 .default_branch;
             if self.creator.is_none() {
                 Some(

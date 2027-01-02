@@ -259,7 +259,13 @@ fn load_history(
                 .map(|c| c.id.as_str())
                 .collect();
             match file.and_then(|s| archive::lookup(s, &wanted)) {
-                Ok(rows) => Some(rows),
+                Ok((rows, bad)) => {
+                    if bad > 0 {
+                        let lines = if bad == 1 { "line" } else { "lines" };
+                        warnings.push(format!("Task archive: {bad} {lines} cannot be read"));
+                    }
+                    Some(rows)
+                }
                 Err(e) => {
                     if e.kind() != std::io::ErrorKind::NotFound {
                         warnings.push(format!("Task archive: {e}"));

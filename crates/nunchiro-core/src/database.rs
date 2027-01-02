@@ -12,6 +12,10 @@ use std::{
 
 pub use nunchiro_store::home::{moved, record_path};
 
+/// Off until tasks are saved into the database and read from it everywhere: a version that still uses the files would work
+/// on with old ones. The last of these changes sets it to true. The tests of this crate go around it.
+const READY: bool = cfg!(test);
+
 static OPEN: Mutex<BTreeMap<PathBuf, Arc<Store>>> = Mutex::new(BTreeMap::new());
 
 fn stores() -> MutexGuard<'static, BTreeMap<PathBuf, Arc<Store>>> {
@@ -43,6 +47,11 @@ pub(crate) fn of(home: &Path) -> Result<Option<Arc<Store>>, String> {
 /// Once at the start of a core, under its lock and before anything else of the home changes. The store closes with the
 /// answer, also when the start fails later. A refusal names the newest good copy.
 pub(crate) fn start(home: &Path) -> Result<Running, String> {
+    if !READY && place::moved(home) == Ok(true) {
+        return Err(
+            "this version cannot use the task database of this home: open a newer Nunchiro".into(),
+        );
+    }
     let why = match take(home, place::start) {
         Ok(_) => return Ok(Running(real(home))),
         Err(why) => why,
@@ -178,6 +187,9 @@ pub fn move_home(home: &Path, half: &str) -> Result<Counts, String> {
         "finish" => place::finish,
         _ => return Err("usage: nunchiro store prepare|finish|restore <number>".into()),
     };
+    if !READY {
+        return Err("the move is not ready in this version".into());
+    }
     owner_only()?;
     let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
     let sessions = store::load_all(home)?.0;

@@ -43,6 +43,17 @@ pub(super) fn is_on(auto: &bool) -> bool {
 pub(super) fn auto_way() -> String {
     "auto".into()
 }
+impl Place {
+    /// The rules while the ledger cannot be read. The defaults are the widest ones, and no user chose them here.
+    pub(super) fn unread() -> Self {
+        Self {
+            seats: "ask".into(),
+            auto: false,
+            ask_merge: true,
+            ..Self::default()
+        }
+    }
+}
 impl Default for Place {
     fn default() -> Self {
         Self {

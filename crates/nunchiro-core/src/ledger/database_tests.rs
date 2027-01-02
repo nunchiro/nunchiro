@@ -138,7 +138,7 @@ fn a_task_that_leaves_the_list_takes_its_card_along() {
             task.closed = Some(serde_json::from_value(json!({"how": "done", "at": n})).unwrap());
             s.tasks.push(task);
         }
-        s.next = CLOSED_KEPT as u64 + 2;
+        s.next = CLOSED_KEPT as u32 + 2;
         Ok(((), true))
     };
     ledger.change(fill).unwrap();

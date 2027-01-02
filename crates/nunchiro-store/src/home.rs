@@ -95,7 +95,7 @@ pub fn known_head(home: &Path, n: i64) -> Result<(), String> {
 }
 
 /// After a copy was put in the place of the database: from now on that one counts. The caller opens it afterwards.
-pub fn put_back(home: &Path, id: &str, head: i64) -> Result<(), String> {
+pub fn restored(home: &Path, id: &str, head: i64) -> Result<(), String> {
     first_state(home, id, head)
 }
 fn first_state(home: &Path, id: &str, head: i64) -> Result<(), String> {

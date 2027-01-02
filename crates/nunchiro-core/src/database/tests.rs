@@ -7,7 +7,7 @@ fn home() -> (tempfile::TempDir, PathBuf) {
     fs::create_dir(&home).unwrap();
     fs::write(
         home.join("ledger.json"),
-        r#"{"version":2,"next":2,"tasks":[{"id":"t1","place":""}]}"#,
+        r#"{"version":1,"next":2,"tasks":[{"id":"t1","place":""}]}"#,
     )
     .unwrap();
     (dir, home)

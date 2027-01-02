@@ -195,7 +195,7 @@ fn a_copy_that_was_put_back_counts_from_then_on() {
     }
     let head = crate::restore(&copy, &home.join("nunchiro.db"), "store-2").unwrap();
     assert!(start(&home).is_err(), "the state is not written yet");
-    put_back(&home, "store-2", head).unwrap();
+    restored(&home, "store-2", head).unwrap();
     assert_eq!(start(&home).unwrap().unwrap().id(), "store-2");
 }
 

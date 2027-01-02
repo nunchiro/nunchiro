@@ -219,7 +219,8 @@ fn picks(ctx: &Ctx, hat: Option<&BotFacts>, harness: &HarnessFacts, pool: &PoolF
         };
         let inside = row.place(agent, model.model.as_deref().unwrap_or_default());
         let wanted = tags_match(bot, ctx) || ctx.pin.bot.as_ref() == Some(&bot.id);
-        if inside.is_none() && row.waits() && !wanted {
+        // Behind every other row stands a fallback, or the work waits. Both come before a bot that nobody asked for.
+        if inside.is_none() && row.id != "other" && !wanted {
             return vec![];
         }
         let place = inside.unwrap_or(row.models.len()) as u32;

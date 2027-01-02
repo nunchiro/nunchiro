@@ -150,6 +150,9 @@ fn family_is_the_last_word_of_the_name() {
         ("claude", "claude-opus-5-6-small", false),
         (ANTIGRAVITY, "gemini-4-neon", true),
         (ANTIGRAVITY, "gemini-4-neon-lite", false),
+        ("codex", "gpt-7-astra[1m]-mini", false),
+        ("codex", "gpt-7-astra[1m", false),
+        ("codex", "gpt-6-astra-", false),
     ] {
         assert_eq!(strong(agent, Some(model)), is_strong, "{model}");
         let value = json!({"models": [{"agent": agent, "model": model}]});
@@ -203,6 +206,31 @@ fn changed_levels_stay_the_default() {
     assert_eq!(model(&all, Level::Light).as_deref(), Some("opus"));
     assert_eq!(model(&all, Level::Deep).as_deref(), Some("fable"));
     assert_eq!(model(&all, Level::Standard).as_deref(), Some("sonnet"));
+}
+
+/// The list of a real Antigravity. An orchestrator can use a model of another company, so it is none of the family.
+#[test]
+fn antigravity_families_are_found_in_a_real_list() {
+    let listed = [
+        "gemini-pro-orchestrator-neon",
+        "gemini-pro-orchestrator",
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "gemini-helium",
+        "gemini-4-hydrogen",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+    ]
+    .map(String::from);
+    for (family, model) in [
+        ("neon", Some("gemini-4-neon")),
+        ("carbon", Some("gemini-4-carbon")),
+        ("helium", Some("gemini-helium")),
+    ] {
+        assert_eq!(resolve(family, &listed).as_deref(), model);
+    }
+    assert_eq!(resolve("neon", &listed[..1]), None);
+    assert!(!strong(ANTIGRAVITY, Some(&listed[0])));
 }
 
 #[test]

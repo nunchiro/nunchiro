@@ -256,6 +256,7 @@ fn tear_down_channel(s: &mut Sessions, home: &Path, alias: &str) {
     s.remote.channels.remove(alias);
     s.remote.cache.remove(alias);
     s.remote.trees.remove(alias);
+    s.remote.decisions.remove(alias);
     s.remote.unseen_starts.remove(alias);
     s.remote.answered.remove(alias);
     s.remote.health.remove(alias);

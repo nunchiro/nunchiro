@@ -1190,7 +1190,6 @@ pub(super) fn check_existing_authority(
                     || (fg.native_mcp == crate::api::NativeMcp::Off
                         && tg.native_mcp != crate::api::NativeMcp::Off)
                     || tg.mcp_servers.iter().any(|s| !fg.mcp_servers.contains(s))
-                    || tg.skills.iter().any(|s| !fg.skills.contains(s))
                 {
                     return Err(
                         "caps_escalation_denied: target session grants exceed source grants".into(),

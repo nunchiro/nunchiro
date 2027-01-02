@@ -359,10 +359,10 @@ fn the_table_of_typed_texts() {
     assert!(other.is_empty(), "{other:#?}");
 }
 
-/// The text names Manual behind a value that reads like the end of the options, and Claude's own mode is Auto. The user
-/// goes up to Auto and presses New Lead: the text still decides, as in each new session with it.
+/// The text of the Lead before names Manual behind a value that reads like the end of the options. It named the mode of
+/// that Lead, and not of the one that the user starts now.
 #[test]
-fn a_new_lead_begins_in_the_mode_that_its_text_names() {
+fn a_new_lead_does_not_take_the_mode_in_the_text_of_the_lead_before() {
     use crate::team::turnover::{How, run};
     let t = Tree::new();
     let own = r#"{"permissions":{"defaultMode":"auto"}}"#;
@@ -376,7 +376,7 @@ fn a_new_lead_begins_in_the_mode_that_its_text_names() {
     assert!(run(&t.core, &t.project, How::Now, now).unwrap().is_none());
     let new = run(&t.core, &t.project, How::Anyway, now).unwrap();
     let argv = t.argv(&new.expect("a new Lead").session.id);
-    assert_eq!(begins(&argv, Auto).0, Some(Ask), "{argv:?}");
+    assert_eq!(begins(&argv, Auto).0, Some(FullAccess), "{argv:?}");
 }
 
 /// Each text, and each mode that the footer of the session before can name: its mode changes the start only when Claude
@@ -405,8 +405,9 @@ fn the_mode_of_the_session_before_only_lowers_a_typed_text() {
         let more: &[&str] = &["--model", "x"];
         let cut: &[&str] = &[MODE, "auto", MODE, "--", MODE, "manual"];
         for text in TEXTS.iter().map(|(text, _)| text).chain([&more, &cut]) {
-            let launch = t.core().launch(claude_start(&t.project, text));
-            let launch = launch.with_ran_mode(Some("auto".into())).managed(true);
+            let mut launch = t.core().launch(claude_start(&t.project, text));
+            launch.ran_mode = Some("auto".into());
+            let launch = launch.managed(true);
             let mut launch = launch.owner_start().prepare().unwrap();
             let before = words(&launch);
             let named = before.iter().any(|w| w.starts_with(MODE) || w == SKIP);

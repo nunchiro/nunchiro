@@ -13,7 +13,7 @@ pub use nunchiro_wire::refusal::{CoreRefusalCode, RefusalCode, WireRefusalCode, 
 pub use nunchiro_wire::session::{
     AcpModeOption, Blocked, Breakdown, BreakdownRow, ChildCounts, DraftHome, FastCooldown,
     HANDS_ARG, KEEP_OPEN_ARG, ModeState, ModeWalk, Modes, NO_MCP_ARG, READ_ONLY_ARG, SIDE_CHAT_ARG,
-    SessionLimit, StartSession,
+    SessionLimit, StartMode, StartSession,
 };
 pub use nunchiro_wire::settings::{
     KNOWN_FEATURES, LifetimePatch, LifetimeSettings, OrchestrationPatch, OrchestrationSettings,

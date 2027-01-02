@@ -593,7 +593,7 @@ fn typed_codex_permission_mode_preserves_ran_mode_hooks_and_handoff_ceiling() {
         model: None,
         effort: None,
         resume: None,
-        permission_mode: mode,
+        permission_mode: mode.map(Into::into),
     };
     let locked_full = core
         .launch(mk(Some(CanonicalMode::FullAccess)))
@@ -734,7 +734,7 @@ fn home_lock_and_internal_no_mcp_codex_refuse_typed_permission_mode() {
         .launch(StartSession {
             kind: AgentKind::Claude,
             project: seat.clone(),
-            permission_mode: Some(CanonicalMode::Manual),
+            permission_mode: Some(CanonicalMode::Manual.into()),
             ..StartSession::empty(AgentKind::Claude, seat.clone())
         })
         .owner_start()
@@ -752,7 +752,7 @@ fn home_lock_and_internal_no_mcp_codex_refuse_typed_permission_mode() {
         .launch(StartSession {
             kind: AgentKind::Codex,
             project: seat.clone(),
-            permission_mode: Some(CanonicalMode::Plan),
+            permission_mode: Some(CanonicalMode::Plan.into()),
             ..StartSession::empty(AgentKind::Codex, seat.clone())
         })
         .owner_start()
@@ -771,7 +771,7 @@ fn home_lock_and_internal_no_mcp_codex_refuse_typed_permission_mode() {
             kind: AgentKind::Codex,
             project: project.clone(),
             args: vec![crate::api::NO_MCP_ARG.into()],
-            permission_mode: Some(CanonicalMode::Plan),
+            permission_mode: Some(CanonicalMode::Plan.into()),
             ..StartSession::empty(AgentKind::Codex, project.clone())
         })
         .owner_start()
@@ -788,7 +788,7 @@ fn home_lock_and_internal_no_mcp_codex_refuse_typed_permission_mode() {
 }
 
 #[test]
-fn non_owner_acp_home_locked_refuses_typed_permission_mode_while_owner_allows_it() {
+fn an_acp_home_seat_refuses_a_named_mode() {
     use crate::api::CanonicalMode;
     let home = r2_home("acp-home-lock-non-owner");
     let user = home.join("user");
@@ -812,7 +812,7 @@ fn non_owner_acp_home_locked_refuses_typed_permission_mode_while_owner_allows_it
                 kind: AgentKind::Acp,
                 project: seat.clone(),
                 args: vec!["opencode".into()],
-                permission_mode: Some(CanonicalMode::Manual),
+                permission_mode: Some(CanonicalMode::Manual.into()),
                 ..StartSession::empty(AgentKind::Acp, seat.clone())
             },
             false,
@@ -821,23 +821,19 @@ fn non_owner_acp_home_locked_refuses_typed_permission_mode_while_owner_allows_it
         .prepare()
         .err()
         .expect("non-owner ACP Home-locked start with typed permission_mode must fail");
-    assert_eq!(non_owner_err, "operation not granted");
+    assert!(non_owner_err.contains("is not taken"), "{non_owner_err}");
 
-    // Owner contrast: ACP in the Home seat with typed permission_mode succeeds with Home lock & narrowed mode.
-    let owner_acp = core
+    let owner = core
         .launch(StartSession {
             kind: AgentKind::Acp,
             project: seat.clone(),
             args: vec!["opencode".into()],
-            permission_mode: Some(CanonicalMode::Manual),
+            permission_mode: Some(CanonicalMode::Manual.into()),
             ..StartSession::empty(AgentKind::Acp, seat.clone())
         })
-        .owner_start()
-        .prepare()
-        .expect("owner ACP Home-locked start with typed permission_mode should succeed");
-    assert!(owner_acp.home_lock);
-    assert!(owner_acp.daily_sandbox.is_some());
-    assert_eq!(owner_acp.ran_mode.as_deref(), Some("manual"));
+        .owner_start();
+    let refused = owner.prepare().err().expect("Home takes no named mode");
+    assert!(refused.contains("is not taken"), "{refused}");
 
     let _ = fs::remove_dir_all(&home);
 }
@@ -872,7 +868,7 @@ fn typed_permission_mode_guards_cover_tokens_locked_seat_non_owner_capped_side_r
     let start_req = |kind: AgentKind, proj: &Path, mode: Option<CanonicalMode>| {
         Request::Session(SessionReq::Start {
             session: StartSession {
-                permission_mode: mode,
+                permission_mode: mode.map(Into::into),
                 ..StartSession::empty(kind, proj.to_path_buf())
             },
             folder: None,
@@ -922,7 +918,7 @@ fn typed_permission_mode_guards_cover_tokens_locked_seat_non_owner_capped_side_r
         .launch_as(
             Some(&non_owner_caller),
             StartSession {
-                permission_mode: Some(CanonicalMode::Manual),
+                permission_mode: Some(CanonicalMode::Manual.into()),
                 ..StartSession::empty(AgentKind::Codex, project.clone())
             },
             false,
@@ -936,7 +932,7 @@ fn typed_permission_mode_guards_cover_tokens_locked_seat_non_owner_capped_side_r
     // 4. Capped machine branch (launch.rs:1127-1168) + accurate refusal wording.
     let cap_err = core
         .launch(StartSession {
-            permission_mode: Some(CanonicalMode::Auto),
+            permission_mode: Some(CanonicalMode::Auto.into()),
             ..StartSession::empty(AgentKind::Codex, project.clone())
         })
         .on_machine(Some(MachineAccess::ApprovalRequired))
@@ -954,7 +950,7 @@ fn typed_permission_mode_guards_cover_tokens_locked_seat_non_owner_capped_side_r
 
     let cap_full_err = core
         .launch(StartSession {
-            permission_mode: Some(CanonicalMode::FullAccess),
+            permission_mode: Some(CanonicalMode::FullAccess.into()),
             ..StartSession::empty(AgentKind::Claude, project.clone())
         })
         .on_machine(Some(MachineAccess::Auto))
@@ -966,7 +962,7 @@ fn typed_permission_mode_guards_cover_tokens_locked_seat_non_owner_capped_side_r
 
     let cap_codex_ok = core
         .launch(StartSession {
-            permission_mode: Some(CanonicalMode::Plan),
+            permission_mode: Some(CanonicalMode::Plan.into()),
             ..StartSession::empty(AgentKind::Codex, project.clone())
         })
         .on_machine(Some(MachineAccess::AutoAcceptEdits))
@@ -977,7 +973,7 @@ fn typed_permission_mode_guards_cover_tokens_locked_seat_non_owner_capped_side_r
 
     let cap_claude_ok = core
         .launch(StartSession {
-            permission_mode: Some(CanonicalMode::Manual),
+            permission_mode: Some(CanonicalMode::Manual.into()),
             ..StartSession::empty(AgentKind::Claude, project.clone())
         })
         .on_machine(Some(MachineAccess::AutoAcceptEdits))
@@ -998,7 +994,7 @@ fn typed_permission_mode_guards_cover_tokens_locked_seat_non_owner_capped_side_r
     let side_err = core
         .launch(StartSession {
             args: args_of(&["--permission-mode", "plan", SIDE_CHAT_ARG]),
-            permission_mode: Some(CanonicalMode::Plan),
+            permission_mode: Some(CanonicalMode::Plan.into()),
             ..StartSession::empty(AgentKind::Claude, project.clone())
         })
         .owner_start()
@@ -1009,7 +1005,7 @@ fn typed_permission_mode_guards_cover_tokens_locked_seat_non_owner_capped_side_r
 
     let shell_err = core
         .launch(StartSession {
-            permission_mode: Some(CanonicalMode::Manual),
+            permission_mode: Some(CanonicalMode::Manual.into()),
             ..StartSession::empty(AgentKind::Shell, project.clone())
         })
         .owner_start()
@@ -1021,7 +1017,7 @@ fn typed_permission_mode_guards_cover_tokens_locked_seat_non_owner_capped_side_r
     let ro_err = core
         .launch(StartSession {
             args: vec![crate::api::READ_ONLY_ARG.into()],
-            permission_mode: Some(CanonicalMode::Manual),
+            permission_mode: Some(CanonicalMode::Manual.into()),
             ..StartSession::empty(AgentKind::Codex, project.clone())
         })
         .owner_start()
@@ -1036,7 +1032,7 @@ fn typed_permission_mode_guards_cover_tokens_locked_seat_non_owner_capped_side_r
     let ro_plan_ok = core
         .launch(StartSession {
             args: vec![crate::api::READ_ONLY_ARG.into()],
-            permission_mode: Some(CanonicalMode::Plan),
+            permission_mode: Some(CanonicalMode::Plan.into()),
             ..StartSession::empty(AgentKind::Codex, project.clone())
         })
         .owner_start()
@@ -1049,7 +1045,7 @@ fn typed_permission_mode_guards_cover_tokens_locked_seat_non_owner_capped_side_r
         let mut launch = core
             .launch(StartSession {
                 args: vec!["acme".into()],
-                permission_mode: Some(mode),
+                permission_mode: Some(mode.into()),
                 ..StartSession::empty(AgentKind::Acp, project.clone())
             })
             .owner_start();
@@ -1090,4 +1086,339 @@ fn typed_permission_mode_guards_cover_tokens_locked_seat_non_owner_capped_side_r
 
     let _ = core.stop();
     let _ = fs::remove_dir_all(&home);
+}
+
+/// The setting is the start value of a new conversation, no limit for the mode that the user names.
+#[test]
+fn a_named_mode_of_a_new_conversation_begins_as_named() {
+    use crate::api::CanonicalMode as M;
+    use crate::caps::canonical::{from_native, to_choice};
+    use crate::machines::MachineAccess;
+    use PermissionChoice as P;
+    let home = r2_home("named-mode");
+    stub_codex(&home);
+    let log = home.join("acp.log");
+    super::acp_perm_mode_tests::approve_fake_acp(&home, "acme", &log, &[]);
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let _env = IsolatedHome::new(&home.join("user"));
+    let mut core = Sessions::open(&home).unwrap();
+    let start = |kind: AgentKind, mode: M| StartSession {
+        args: (kind == AgentKind::Acp)
+            .then(|| "acme".into())
+            .into_iter()
+            .collect(),
+        permission_mode: Some(picked(mode)),
+        ..StartSession::empty(kind, project.clone())
+    };
+    let begins = |launch: Launch| {
+        let launch = launch.prepare()?;
+        let mode = from_native(launch.start.kind, launch.ran_mode.as_deref().unwrap()).unwrap();
+        if launch.start.kind != AgentKind::Acp {
+            assert_eq!(launch.stated_mode(), Some(to_choice(mode)));
+        }
+        if launch.start.kind == AgentKind::Codex && launch.start.args.is_empty() {
+            assert_eq!(launch.codex_hooks_clear, Some(true));
+        }
+        Ok::<_, String>((mode, launch.permission.clone()))
+    };
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Acp] {
+        let agent = (kind == AgentKind::Acp).then_some("acme");
+        core.set_agent_permission(kind, P::Ask, agent).unwrap();
+        for mode in [M::Manual, M::AcceptEdits, M::Plan, M::Auto, M::FullAccess] {
+            let want = match (kind, mode) {
+                (AgentKind::Codex, M::AcceptEdits) => M::Manual,
+                (AgentKind::Acp, M::FullAccess) => M::Auto, // this agent has no skip flag
+                _ => mode,
+            };
+            let launch = || core.launch(start(kind, mode));
+            for (way, launch) in [
+                ("window", launch().owner_start()),
+                ("command line", launch().owner_terminal()),
+            ] {
+                let (got, words) = begins(launch).unwrap();
+                assert_eq!(got, want, "{kind:?} {mode:?}, {way}");
+                // The setting Ask keeps Full access out of Claude's cycle of modes.
+                let cycles = words
+                    .iter()
+                    .any(|w| w == crate::agent_permission::ALLOW_SKIP);
+                assert!(
+                    !cycles || matches!(mode, M::AcceptEdits | M::Auto),
+                    "{words:?}"
+                );
+            }
+        }
+        // Where the setting still limits: a mode that the window only keeps, an earlier conversation, and another Mac.
+        let mut kept = start(kind, M::Auto);
+        kept.permission_mode = Some(serde_json::from_str("\"auto\"").unwrap());
+        let full = Some(MachineAccess::FullAccess);
+        let auto = || start(kind, M::Auto);
+        let resumed = StartSession {
+            resume: Some("0f0f0f0f-1111-4222-8333-444444444444".into()),
+            ..auto()
+        };
+        let mut words = auto();
+        words.args.push("--continue".into());
+        for (way, launch) in [
+            ("kept", core.launch(kept).owner_start()),
+            ("resume", core.launch(resumed).owner_start()),
+            ("words", core.launch(words).owner_start()),
+            (
+                "link",
+                core.launch(auto()).owner_terminal().on_machine(full),
+            ),
+            ("agent of another Mac", core.launch(auto()).on_machine(full)),
+        ] {
+            assert_eq!(begins(launch).unwrap().0, M::Manual, "{kind:?}, {way}");
+        }
+    }
+    set_allow_full(&mut core, false);
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Acp] {
+        let full = core.launch(start(kind, M::FullAccess)).owner_start();
+        let refused = begins(full).unwrap_err();
+        assert_eq!(refused, crate::caps::ALLOW_FULL_ACCESS_REFUSAL);
+    }
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// The user's own pick, as the window sends it.
+fn picked(mode: crate::api::CanonicalMode) -> crate::api::StartMode {
+    serde_json::from_value(serde_json::json!({ "picked": mode })).unwrap()
+}
+
+/// The user's saved command for `kind`.
+fn saves_command(home: &Path, kind: AgentKind, words: &[&str]) {
+    if kind == AgentKind::Claude {
+        super::approve_fake_claude(home, words);
+        return;
+    }
+    stub_codex(home);
+    let program = home.join("bin/codex").display().to_string();
+    let saved = words.iter().map(|word| word.to_string()).collect();
+    let check = crate::approval::command_check(home, kind, program, saved, vec![]);
+    let hash = check.unwrap().hash.unwrap();
+    crate::approval::command_grant(home, kind, &hash).unwrap();
+}
+
+/// The saved command names a mode. The pick of this start and the Full access of a Lead win over it. In a conversation
+/// that goes on both only lower it, and Plan stays Plan. A mode that the window keeps only lowers it too.
+#[test]
+fn a_pick_wins_over_the_mode_of_the_saved_command() {
+    use crate::api::CanonicalMode as M;
+    use PermissionChoice as P;
+    let claude = |mode| vec!["--permission-mode", mode];
+    let (auto, goes_on) = (vec!["--approve-for-me"], ["--continue"]);
+    for (kind, words, pick, lead) in [
+        (AgentKind::Claude, claude("auto"), P::Ask, P::FullAccess),
+        (AgentKind::Codex, auto.clone(), P::Ask, P::FullAccess),
+        (
+            AgentKind::Claude,
+            [&claude("auto")[..], &goes_on].concat(),
+            P::Ask,
+            P::Auto,
+        ),
+        (
+            AgentKind::Codex,
+            [&["resume", "--last"], &auto[..]].concat(),
+            P::Ask,
+            P::Auto,
+        ),
+        (
+            AgentKind::Claude,
+            [&claude("plan")[..], &goes_on].concat(),
+            P::Ask,
+            P::Ask,
+        ),
+        (
+            AgentKind::Codex,
+            vec!["--sandbox", "read-only", "resume", "--last"],
+            P::Ask,
+            P::Ask,
+        ),
+    ] {
+        let home = r2_home("saved-mode");
+        let _env = IsolatedHome::new(&home.join("user"));
+        saves_command(&home, kind, &words);
+        let project = home.join("proj");
+        fs::create_dir_all(&project).unwrap();
+        let mut core = Sessions::open(&home).unwrap();
+        set_allow_full(&mut core, true);
+        core.set_agent_permission(kind, P::FullAccess, None)
+            .unwrap();
+        let start = |permission_mode| StartSession {
+            permission_mode,
+            ..StartSession::empty(kind, project.clone())
+        };
+        let picks = core.launch(start(Some(picked(M::Manual)))).owner_start();
+        let leads = core.launch(start(None)).owner_start();
+        let leads = leads.starts_lead(&core, None, Default::default());
+        let keeps = core.launch(start(Some(M::Manual.into()))).owner_start();
+        let plan = ["plan", "read-only"].iter().any(|w| words.contains(w));
+        for (launch, want) in [(picks, pick), (leads, lead), (keeps, P::Ask)] {
+            let launch = launch.prepare().unwrap();
+            assert_eq!(launch.stated_mode(), Some(want), "{words:?}");
+            let ran = launch.ran_mode.as_deref();
+            assert_eq!(ran == Some("plan"), plan, "{words:?}: {ran:?}");
+        }
+        let _ = fs::remove_dir_all(&home);
+    }
+}
+
+/// A word of the saved command continues the last conversation of the folder, and nobody names its id. It was in Plan.
+#[test]
+fn a_saved_word_that_continues_a_chat_in_plan_keeps_plan() {
+    for (kind, words) in [
+        (AgentKind::Claude, vec!["--continue"]),
+        (AgentKind::Codex, vec!["resume", "--last"]),
+    ] {
+        let home = r2_home("saved-plan");
+        let _env = IsolatedHome::new(&home.join("user"));
+        saves_command(&home, kind, &words);
+        let project = home.join("proj");
+        fs::create_dir_all(&project).unwrap();
+        let project = project.canonicalize().unwrap();
+        let mut core = Sessions::open(&home).unwrap();
+        set_allow_full(&mut core, true);
+        core.set_agent_permission(kind, PermissionChoice::FullAccess, None)
+            .unwrap();
+        let mut row = crate::sessions::tests_seed_meta("old", kind, &project, false, false, None);
+        row.ran_mode = Some("plan".into());
+        row.state = crate::api::SessionState::Exited;
+        core.insert_test_entry(row);
+        let auto = crate::api::CanonicalMode::Auto;
+        let start = |permission_mode| {
+            let start = StartSession {
+                permission_mode,
+                ..StartSession::empty(kind, project.clone())
+            };
+            core.launch(start).owner_start()
+        };
+        for (way, launch) in [
+            ("pick", start(Some(picked(auto)))),
+            ("kept", start(Some(auto.into()))),
+            (
+                "Lead",
+                start(None).starts_lead(&core, None, Default::default()),
+            ),
+        ] {
+            let launch = launch.prepare().unwrap();
+            let now = launch.settled(&core, &launch.start.args).0;
+            assert_eq!(now.ran_mode.as_deref(), Some("plan"), "{kind:?}, {way}");
+            let all = [now.permission, now.approved_args].concat();
+            assert!(words.iter().all(|w| all.iter().any(|a| a == w)), "{all:?}");
+            assert!(!all.iter().any(|w| w == "workspace-write"), "{all:?}");
+        }
+        let _ = fs::remove_dir_all(&home);
+    }
+}
+
+/// Words in the saved command can continue an earlier conversation: the setting stays the limit, also for a Lead.
+#[test]
+fn saved_words_that_continue_a_conversation_stay_under_the_setting() {
+    for (kind, words) in [
+        (AgentKind::Codex, ["resume", "--last"]),
+        (AgentKind::Codex, ["fork", "--last"]),
+        (AgentKind::Claude, ["--continue", "--fork-session"]),
+    ] {
+        let home = r2_home("saved-words");
+        let _env = IsolatedHome::new(&home.join("user"));
+        saves_command(&home, kind, &words);
+        let project = home.join("proj");
+        fs::create_dir_all(&project).unwrap();
+        let mut core = Sessions::open(&home).unwrap();
+        core.set_agent_permission(kind, PermissionChoice::Ask, None)
+            .unwrap();
+        let start = StartSession {
+            permission_mode: Some(picked(crate::api::CanonicalMode::Auto)),
+            ..StartSession::empty(kind, project)
+        };
+        let launch = || core.launch(start.clone()).owner_start();
+        for (way, launch) in [
+            ("pick", launch()),
+            (
+                "Lead",
+                launch().starts_lead(&core, None, Default::default()),
+            ),
+        ] {
+            let launch = launch.prepare().unwrap();
+            let all = [&launch.permission[..], &launch.approved_args].concat();
+            assert!(words.iter().all(|w| all.iter().any(|a| a == w)), "{all:?}");
+            assert_eq!(
+                launch.stated_mode(),
+                Some(PermissionChoice::Ask),
+                "{words:?}, {way}"
+            );
+        }
+        let _ = fs::remove_dir_all(&home);
+    }
+}
+
+/// The mode that `start_choice` names is the one in which the session begins.
+#[test]
+fn the_first_mode_of_the_rule_begins_as_named() {
+    use crate::api::CanonicalMode as M;
+    use crate::caps::{canonical, start_choice::start_choice};
+    use PermissionChoice as P;
+    let home = r2_home("first-mode");
+    stub_codex(&home);
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let _env = IsolatedHome::new(&home.join("user"));
+    let mut core = Sessions::open(&home).unwrap();
+    for kind in [AgentKind::Claude, AgentKind::Codex] {
+        let all = [M::Manual, M::AcceptEdits, M::Plan, M::Auto, M::FullAccess];
+        let offered: Vec<M> = all
+            .into_iter()
+            .filter(|mode| canonical::supports(kind, *mode))
+            .collect();
+        for setting in [P::Own, P::Ask, P::AcceptEdits, P::Auto, P::FullAccess] {
+            set_allow_full(&mut core, true);
+            core.set_agent_permission(kind, setting, None).unwrap();
+            for allow in [true, false] {
+                set_allow_full(&mut core, allow);
+                let first = start_choice(kind, setting, allow, Some(&offered), None).first;
+                let start = StartSession {
+                    permission_mode: first.map(picked),
+                    ..StartSession::empty(kind, project.clone())
+                };
+                let launch = core.launch(start).owner_start().prepare().unwrap();
+                let ran = launch.ran_mode.as_deref();
+                let ran = ran.and_then(|mode| canonical::from_native(kind, mode));
+                assert_eq!(ran, first, "{kind:?}, {setting:?}, {allow}");
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// Plan does less than Manual, and an ACP agent that has it gets it at its start.
+#[test]
+fn an_acp_agent_begins_in_the_named_plan() {
+    use super::acp_perm_mode_tests::{acp_home, approve_fake_acp, logged_methods, wait_step};
+    use crate::api::CanonicalMode as M;
+    let (home, project) = acp_home("named-plan");
+    let log = home.join("agent.log");
+    let modes = ["modes:request-review,accept-edits,plan"];
+    approve_fake_acp(&home, "acme", &log, &modes);
+    let mut core = Sessions::open(&home).unwrap();
+    let start = StartSession {
+        args: vec!["acme".into()],
+        permission_mode: Some(picked(M::Plan)),
+        ..StartSession::empty(AgentKind::Acp, project)
+    };
+    let launch = core.launch(start).owner_start().prepare().unwrap();
+    let id = core.spawn_acp(&launch).unwrap().id;
+    wait_step(
+        &mut core,
+        |c| {
+            let acp = c.entries[&id].acp.as_ref().unwrap();
+            acp.ready() && acp.reported_mode() == Some("plan")
+        },
+        "Plan",
+    );
+    let sent = logged_methods(&log, "session/set_mode");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["params"]["modeId"], "plan");
+    assert_eq!(core.entries[&id].meta.ran_mode.as_deref(), Some("plan"));
+    core.stop().unwrap();
 }

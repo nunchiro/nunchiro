@@ -399,7 +399,7 @@ fn plan_handoff_target(
     .1;
     match target {
         Ok(existing_id) => {
-            super::handoff::check_existing_authority(sessions, &all, from, &existing_id)?;
+            super::handoff::check_running_target(sessions, &all, from, &existing_id)?;
             if let Some(task) = &writer_task {
                 let replacing = from_live.then_some(from);
                 super::handoff::precheck_handoff_existing(
@@ -461,7 +461,7 @@ fn finish_non_item_handoff(
     let ran = target.is_ok();
     let target = match (target, prepared) {
         (Ok(id), _) => {
-            super::handoff::check_existing_authority(sessions, all, from, &id)?;
+            super::handoff::check_running_target(sessions, all, from, &id)?;
             id
         }
         // The prepared launch must match both the start shape and the source's full authority snapshot.
@@ -1542,7 +1542,7 @@ impl Sessions {
         // A fixed skip flag cannot be revoked live.
         if links.0.is_none()
             && !launch.no_mcp
-            && launch.teammate.is_none()
+            && (launch.teammate.is_none() || start.permission_mode.is_some())
             && !launch.is_acp_side_chat()
             && let Some(id) = words.ran_mode.as_deref()
             && let Some(mode) = crate::caps::canonical::from_native(AgentKind::Acp, id)
@@ -1577,6 +1577,7 @@ impl Sessions {
             acp.enforce_strict_mode_ceiling(ceiling);
         }
         acp.hold_to_lead(cap);
+        acp.named_by_user(start.permission_mode.is_some());
         acp.resumed_from(words.previous);
         if let Some(begins) = words.begins {
             acp.goes_on_at(begins);

@@ -301,6 +301,10 @@ impl<'a> Place<'a> {
         {
             return "Ask";
         }
+        // Plan does less than Ask, and a new conversation in the place of the old one keeps it too.
+        if self.kind == AgentKind::Claude && old == Some("plan") && !matches!(click, Gone | Late) {
+            return "Plan";
+        }
         let most = match (click, old.map(shown)) {
             (Gone, _) | (_, None) => "Auto",
             (_, Some("Plan")) => "Ask",

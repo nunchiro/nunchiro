@@ -3,7 +3,7 @@
 use super::super::acp_perm_mode_tests::approve_fake_acp;
 use super::*;
 use crate::api::PermissionChoice::{AcceptEdits, Own};
-use crate::api::{CanonicalMode, MachineReq, SessionReq, SessionState};
+use crate::api::{CanonicalMode, MachineReq, SessionReq, SessionState, StartMode};
 use crate::machines::MachineAccess;
 
 const TALK: &str = "0f0f0f0f-1111-4222-8333-444444444444";
@@ -835,7 +835,7 @@ fn a_mode_that_an_agent_names_with_a_resume_stays_below_its_own() {
         (None, vec!["--dangerously-skip-permissions"]),
     ] {
         let start = StartSession {
-            permission_mode: mode,
+            permission_mode: mode.map(Into::into),
             ..t.again(&own, &args)
         };
         let started = t.start(Some(&asks), start, |_| ());
@@ -1385,19 +1385,14 @@ fn a_resume_with_typed_words_is_as_before() {
     }
 }
 
-/// The same for a mode that the start names in its own field, and for an environment that the user gives.
+/// The same for an environment that the user gives.
 #[test]
-fn a_resume_with_a_typed_mode_or_environment_is_as_before() {
+fn a_resume_with_a_typed_environment_is_as_before() {
     let kind = AgentKind::Claude;
     let t = Tree::new();
     t.stores(kind, FullAccess);
     t.ran("old", kind, Some(Ask), Some(1));
     for window in [true, false] {
-        let start = StartSession {
-            permission_mode: Some(CanonicalMode::Auto),
-            ..t.talk(kind)
-        };
-        t.as_before(&t.near(window, start), "a mode");
         let mut launch = t.near(window, t.talk(kind));
         launch.env.insert("A".into(), "b".into());
         t.as_before(&launch, "an environment");
@@ -1818,10 +1813,11 @@ fn the_rule_only_lowers() {
         (words.permission, cap, words.ran_mode)
     };
     let height = |words: &[String]| match named(words) {
-        "manual" | "plan" => Some(0),
-        "acceptEdits" => Some(1),
-        "auto" => Some(2),
-        "bypassPermissions" => Some(3),
+        "plan" => Some(0),
+        "manual" => Some(1),
+        "acceptEdits" => Some(2),
+        "auto" => Some(3),
+        "bypassPermissions" => Some(4),
         _ => None,
     };
     let mut lowered = 0;
@@ -1882,4 +1878,138 @@ fn the_rule_only_lowers() {
         }
     }
     assert!(lowered > 0);
+}
+
+/// The user opens an ended Lead again: in its own last mode, and the setting is no limit. In Full access when nobody
+/// knows the mode.
+#[test]
+fn an_ended_lead_that_the_user_opens_again_keeps_its_mode() {
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Acp] {
+        // This ACP agent has no flag for Full access.
+        let full = if kind == AgentKind::Acp {
+            Auto
+        } else {
+            FullAccess
+        };
+        let t = with_acp();
+        t.ran("old", kind, None, Some(1));
+        for (old, allow, want) in [
+            (Some(FullAccess), true, full),
+            (Some(Auto), true, Auto),
+            (Some(Ask), true, Ask),
+            (None, true, full),
+            (Some(FullAccess), false, Auto),
+        ] {
+            t.was("old", old);
+            set_allow_full(&mut t.core(), allow);
+            t.stores(kind, Ask);
+            let launch = {
+                let core = t.core();
+                let launch = core.launch(t.talk(kind)).owner_start();
+                launch.starts_lead(&core, None, Default::default())
+            };
+            let launch = launch.prepare().unwrap();
+            let words = launch.settled(&t.core(), &launch.start.args).0;
+            let ran = crate::caps::ran_choice(words.ran_mode.as_deref());
+            let begins = words.begins.map_or(ran, |most| lowest([ran, most, most]));
+            assert_eq!(begins, want, "{kind:?}: {old:?}, {allow}");
+            if kind != AgentKind::Acp {
+                assert_eq!(t.says(&launch), Some(want), "{kind:?}: {old:?}, {allow}");
+            }
+        }
+    }
+}
+
+/// Plan does less than Manual, so a mode that comes with a resume does not end it.
+#[test]
+fn a_conversation_in_plan_goes_on_in_plan() {
+    use CanonicalMode as M;
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Acp] {
+        let t = with_acp();
+        t.ran("old", kind, None, Some(1));
+        let row = |core: &mut Sessions| {
+            let meta = &mut core.entries.get_mut("old").unwrap().meta;
+            meta.ran_mode = Some("plan".into());
+        };
+        row(&mut t.core());
+        t.stores(kind, FullAccess);
+        for named in [M::Manual, M::Auto, M::FullAccess] {
+            for named in [StartMode::from(named), StartMode::Picked { picked: named }] {
+                let start = StartSession {
+                    permission_mode: Some(named),
+                    ..t.talk(kind)
+                };
+                let launch = t.core().launch(start).owner_start().prepare().unwrap();
+                let words = launch.settled(&t.core(), &launch.start.args).0;
+                assert_eq!(
+                    words.ran_mode.as_deref(),
+                    Some("plan"),
+                    "{kind:?}, {named:?}"
+                );
+                let writes = words.permission.iter().any(|w| w == "workspace-write");
+                assert!(!writes, "{named:?}: {:?}", words.permission);
+                if kind == AgentKind::Claude {
+                    let plan = words
+                        .permission
+                        .windows(2)
+                        .any(|w| w == ["--permission-mode", "plan"]);
+                    assert!(plan, "{named:?}: {:?}", words.permission);
+                }
+            }
+        }
+    } // Two projects can use the same ACP agent and conversation id: only the run of this project counts.
+    let t = with_acp();
+    let kind = AgentKind::Acp;
+    t.ran("old", kind, None, Some(1));
+    t.ran("other", kind, None, Some(2));
+    t.stores(kind, FullAccess);
+    for (here, there) in [("plan", "request-review"), ("request-review", "plan")] {
+        {
+            let mut core = t.core();
+            for (id, mode) in [("old", here), ("other", there)] {
+                core.entries.get_mut(id).unwrap().meta.ran_mode = Some(mode.into());
+            }
+            core.entries.get_mut("other").unwrap().meta.project = t.home.join("other");
+        }
+        let start = StartSession {
+            permission_mode: Some(M::Auto.into()),
+            ..t.talk(kind)
+        };
+        let launch = t.core().launch(start).owner_start().prepare().unwrap();
+        let words = launch.settled(&t.core(), &launch.start.args).0;
+        let ran = words.ran_mode.as_deref();
+        assert_eq!(ran == Some("plan"), here == "plan", "{ran:?}, {there}");
+    }
+}
+
+/// A mode that comes with a resume only lowers it: not above the mode of the conversation, nor above the setting.
+#[test]
+fn a_mode_named_for_a_resume_only_lowers_it() {
+    use CanonicalMode as M;
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Acp] {
+        let t = with_acp();
+        t.ran("old", kind, Some(Ask), Some(1));
+        for (old, setting, named, want) in [
+            (Ask, FullAccess, M::Auto, Ask),
+            (Auto, FullAccess, M::FullAccess, Auto),
+            (FullAccess, Ask, M::Auto, Ask),
+            (FullAccess, FullAccess, M::Auto, Auto),
+            (Auto, Auto, M::Manual, Ask),
+        ] {
+            t.was("old", Some(old));
+            t.stores(kind, setting);
+            let start = StartSession {
+                permission_mode: Some(named.into()),
+                ..t.talk(kind)
+            };
+            let launch = t.core().launch(start).owner_start().prepare().unwrap();
+            let words = launch.settled(&t.core(), &launch.start.args).0;
+            let ran = crate::caps::ran_choice(words.ran_mode.as_deref());
+            let begins = words.begins.map_or(ran, |most| lowest([ran, most, most]));
+            assert_eq!(begins, want, "{kind:?}: {old:?}, {setting:?}, {named:?}");
+            if kind != AgentKind::Acp {
+                assert_eq!(t.says(&launch), Some(want), "{kind:?}: {old:?}, {named:?}");
+            }
+        }
+    }
 }

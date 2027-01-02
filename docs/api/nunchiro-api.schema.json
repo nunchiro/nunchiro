@@ -27626,6 +27626,26 @@
       ],
       "type": "object"
     },
+    "StartMode": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CanonicalMode"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "picked": {
+              "$ref": "#/$defs/CanonicalMode"
+            }
+          },
+          "required": [
+            "picked"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "The permission mode of a start. On the wire a bare name is a mode that the window keeps from another session: the\nstored choice limits it. `{\"picked\": name}` is the user's own pick for this start."
+    },
     "StartSession": {
       "properties": {
         "account": {
@@ -27663,7 +27683,7 @@
         "permission_mode": {
           "anyOf": [
             {
-              "$ref": "#/$defs/CanonicalMode"
+              "$ref": "#/$defs/StartMode"
             },
             {
               "type": "null"

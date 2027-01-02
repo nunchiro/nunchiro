@@ -228,7 +228,7 @@ fn a_first_start_with_a_limit_that_finds_no_agent_leaves_no_session() {
         .map(|args| claude_start(&t.project, args))
         .collect();
     starts.push(StartSession {
-        permission_mode: Some(CanonicalMode::Manual),
+        permission_mode: Some(CanonicalMode::Manual.into()),
         ..claude_start(&t.project, &[])
     });
     let mut acp = fake_acp(&t);
@@ -335,8 +335,8 @@ fn the_next_session_of_a_lead_that_finds_no_agent_leaves_no_session() {
     let start = claude_start(&t.project, &[]);
     NO_AGENT.set(true);
     leaves_all(&t, "a new conversation", || {
-        let (mode, tab) = (Some("manual".into()), crate::sessions::Admission::Tab);
-        let next = crate::http::start_like_window(&t.core, &t.home, &start, mode, &lead, tab);
+        let tab = crate::sessions::Admission::Tab;
+        let next = crate::http::start_like_window(&t.core, &t.home, &start, &lead, tab);
         session_in(next)
     });
 }

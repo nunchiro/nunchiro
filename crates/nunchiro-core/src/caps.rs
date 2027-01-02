@@ -20,6 +20,7 @@ mod mode;
 mod own;
 mod reach;
 mod security;
+pub mod start_choice;
 mod widen;
 pub use crate::api::CanonicalMode;
 pub use bypass::{names_bypass, strip_bypass};
@@ -521,6 +522,8 @@ mod canonical_tests;
 mod reach_lineage_tests;
 #[cfg(test)]
 mod reach_tests;
+#[cfg(test)]
+mod start_choice_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

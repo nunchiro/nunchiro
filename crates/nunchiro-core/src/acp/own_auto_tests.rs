@@ -261,7 +261,7 @@ impl Harness {
                 effort: None,
                 resume: None,
                 account: None,
-                permission_mode: Some(CanonicalMode::Auto),
+                permission_mode: Some(CanonicalMode::Auto.into()),
             })
             .owner_start();
         if matches!(tag, "lead_bot" | "lead_skill" | "lead_removed") {

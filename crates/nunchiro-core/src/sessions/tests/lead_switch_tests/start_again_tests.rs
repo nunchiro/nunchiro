@@ -258,6 +258,7 @@ impl Led {
             undo: None,
             seat: None,
             anyway: true,
+            permission_mode: None,
         };
         crate::team::window(&self.p.reg, &self.p.home, open).unwrap();
         self.p.core().seat_of(bot).unwrap()
@@ -1191,7 +1192,7 @@ fn a_terminal_gives_the_next_session_of_a_lead_no_higher_mode() {
             l.ran_in(ran);
             l.agent_ends();
             let start = StartSession {
-                permission_mode,
+                permission_mode: permission_mode.map(Into::into),
                 ..l.start()
             };
             let new = l.sent("", access, start);

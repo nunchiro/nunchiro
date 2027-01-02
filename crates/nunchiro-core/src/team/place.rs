@@ -1,8 +1,8 @@
 //! A teammate's project checks and former-seat handling: apart from team.rs for its size.
 
 use super::handover::busy_chat;
-use super::{Opened, Opener, Team, Teammate};
-use crate::api::{AgentKind, Session};
+use super::{Fresh, Opened, Opener, Team, Teammate};
+use crate::api::{AgentKind, CanonicalMode, Session};
 use crate::sessions::{Sessions, chat_in, elsewhere, normal_place};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -11,6 +11,64 @@ use std::path::{Path, PathBuf};
 pub(crate) enum Opening<'a> {
     Plain(Opener<'a>),
     Message(Opener<'a>, Option<&'a Path>),
+    /// The window's own press, for a Lead with its `LeadPress`. Without a place it is as `Plain`.
+    Pressed(Opener<'a>, Option<&'a Path>, Option<LeadPress>),
+}
+
+/// The user's own press that starts a Lead, with the mode picked for this start. Only the window's `TeamOpen`,
+/// `TeamTurnover` and Resume make one: `Opener::Window` is also a message, a page's question or an answered card.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct LeadPress(pub(crate) Option<CanonicalMode>);
+
+/// What `fresh_lead` is asked to do. Without a press the new conversation starts in the setting.
+pub(crate) struct FreshPress(pub(super) Fresh, pub(super) Option<LeadPress>);
+
+impl From<Fresh> for FreshPress {
+    fn from(how: Fresh) -> Self {
+        Self(how, None)
+    }
+}
+
+impl<'a> Opening<'a> {
+    /// The window's Open; `anyway` is its "Start anyway".
+    pub(super) fn window(anyway: bool, press: Option<LeadPress>) -> Self {
+        let opener = match anyway {
+            true => Opener::WindowAnyway,
+            false => Opener::Window,
+        };
+        Self::Pressed(opener, None, press)
+    }
+    /// Who opens, the project that was checked, whether it is the open alone, and the press that starts a Lead.
+    pub(super) fn parts(
+        self,
+        task: Option<&str>,
+    ) -> (Opener<'a>, Option<&'a Path>, bool, Option<LeadPress>) {
+        match self {
+            Self::Plain(who) => (who, None, task.is_none(), None),
+            Self::Message(who, place) => (who, place, false, None),
+            Self::Pressed(who, place, press) => {
+                (who, place, place.is_none() && task.is_none(), press)
+            }
+        }
+    }
+}
+
+/// The press of the window's `TeamOpen` for the teammate `id`; None when it does not lead a project.
+pub(super) fn lead_press(
+    team: &Team,
+    id: &str,
+    picked: Option<CanonicalMode>,
+) -> Result<Option<LeadPress>, String> {
+    let all = team.list()?;
+    let leads = all
+        .iter()
+        .any(|t| t.id == id && t.lead && t.project.is_some());
+    if picked.is_some() && !leads {
+        return Err(
+            "permission_mode: only the Lead of a project takes a mode for its start".into(),
+        );
+    }
+    Ok(leads.then_some(LeadPress(picked)))
 }
 
 pub(crate) const WINDOW_MESSAGE: Opening<'static> = Opening::Message(Opener::Window, None);

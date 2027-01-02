@@ -50,3 +50,25 @@ fn vault_guard_claude_modes() {
         }
     }
 }
+
+/// The setting is no limit for a named mode of a new conversation, but the vault stays one.
+#[test]
+fn a_vaulted_start_takes_no_named_mode_above_manual() {
+    use crate::api::CanonicalMode::Auto;
+    for kind in [AgentKind::Codex, AgentKind::Acp] {
+        let (_, mut launch) =
+            launch_plan::tests::vault_fixture(&format!("vault-named-{kind:?}"), false);
+        launch.start.kind = kind;
+        launch.start.args = (kind == AgentKind::Acp)
+            .then(|| "acme".into())
+            .into_iter()
+            .collect();
+        launch.start.resume = None;
+        launch.start.permission_mode = Some(crate::api::StartMode::Picked { picked: Auto });
+        (launch.owner, launch.no_mcp, launch.read_only) = (true, false, false);
+        launch.apply_permission(Default::default()).unwrap();
+        let ran = crate::caps::ran_choice(launch.ran_mode.as_deref());
+        assert!(launch.ran_mode.is_some(), "{kind:?}");
+        assert_eq!(ran, PermissionChoice::Ask, "{kind:?}");
+    }
+}

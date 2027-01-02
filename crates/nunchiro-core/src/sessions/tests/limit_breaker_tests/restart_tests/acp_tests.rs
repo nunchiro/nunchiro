@@ -598,7 +598,7 @@ fn lowered(t: &Tree, how: Lower, mode: CanonicalMode) -> String {
     let named = matches!(how, Lower::Start | Lower::LinkedStart);
     let start = StartSession {
         kind: AgentKind::Acp,
-        permission_mode: named.then_some(mode),
+        permission_mode: named.then_some(crate::api::StartMode::Picked { picked: mode }),
         ..claude_start(&t.project, &["fake"])
     };
     let launch = t.core().launch(start);
@@ -1279,7 +1279,7 @@ fn start_gemini(t: &Tree, permission_mode: Option<CanonicalMode>) -> String {
     approve_fake_acp(&t.home, "antigravity", &log_of(t), &[IN_ASK, "load"]);
     let start = StartSession {
         kind: AgentKind::Acp,
-        permission_mode,
+        permission_mode: permission_mode.map(Into::into),
         ..claude_start(&t.project, &["antigravity"])
     };
     let id = t.start(None, start, |_| ()).unwrap().id;
@@ -1449,7 +1449,7 @@ fn closed_gemini_without_load(t: &Tree) -> String {
     approve_fake_acp(&t.home, "antigravity", &log_of(t), &[IN_ASK]);
     let start = StartSession {
         kind: AgentKind::Acp,
-        permission_mode: Some(CanonicalMode::FullAccess),
+        permission_mode: Some(CanonicalMode::FullAccess.into()),
         ..claude_start(&t.project, &["antigravity"])
     };
     let id = t.start(None, start, |_| ()).unwrap().id;

@@ -2,9 +2,9 @@
 //! coordinator is asked for its handoff note, and the core checks it: the note was written after the ask, and every
 //! open task of the place is named in it (its id or its title). A pass opens a fresh session with the note in its first
 //! prompt: the same bot's seat when a bot coordinates (its old session ends), else a session of the same agent, model,
-//! account, permission mode and arguments that becomes the place's coordinator, with its tasks and workers (the old
-//! session stays open until it closes itself or the user does: `last_step`). A fail leaves the role with the old session:
-//! the user picks on a card (finish the note, start anyway). A fresh start that fails asks nothing again: its card offers
+//! account and arguments, in Full access (`starts_lead`), that becomes the place's coordinator, with its tasks and
+//! workers (the old session stays open until it closes itself or the user does: `last_step`). A fail leaves the role
+//! with the old session: the user picks on a card (finish the note, start anyway). A fresh start that fails asks nothing again: its card offers
 //! Retry and Keep this session. No model judges. The coordinator is the place's (`Sessions::coordinator_key`): the
 //! session the user named, else its lead bot.
 use super::place::check_opened;
@@ -784,15 +784,16 @@ fn bot_seat(
         bot,
         None,
         old.level,
-        Opening::Message(
+        Opening::Pressed(
             Opener::Fresh(old.parent.clone(), Some(section)),
             Some(&old.project),
+            Some(super::LeadPress::default()),
         ),
     )
 }
 
 /// A session the user named: a new one through the window's own Start (`start_like_window`: a plugin's check, the
-/// memory hold, then the start) in the permission mode `old` ran with, and `section` as its first prompt. A row that
+/// memory hold, then the start) as a Lead of the user (`starts_lead`), and `section` as its first prompt. A row that
 /// failed, or a first prompt that did not go, closes the new session again.
 fn named_session(
     registry: &Mutex<crate::sessions::Sessions>,
@@ -802,21 +803,15 @@ fn named_session(
     old: &crate::api::Session,
     section: &str,
 ) -> Result<Opened, String> {
-    let session = match crate::http::start_like_window(
-        registry,
-        home,
-        start,
-        old.ran_mode.clone(),
-        &old.id,
-        Admission::Tab,
-    )
-    .map_err(|e| match crate::problems::failed_card(start, &e).1 {
-        Some(problem) => format!("the fresh session did not start: {}", problem.cause),
-        None => e,
-    })? {
-        Reply::Started { session, .. } => session,
-        _ => return Err("the fresh session did not start".into()),
-    };
+    let session =
+        match crate::http::start_like_window(registry, home, start, &old.id, Admission::Tab)
+            .map_err(|e| match crate::problems::failed_card(start, &e).1 {
+                Some(problem) => format!("the fresh session did not start: {}", problem.cause),
+                None => e,
+            })? {
+            Reply::Started { session, .. } => session,
+            _ => return Err("the fresh session did not start".into()),
+        };
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;

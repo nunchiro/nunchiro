@@ -13,7 +13,7 @@
 278 crates/nunchiro/src/mcp.rs::tools
 239 crates/nunchiro-core/src/http/answer.rs::answer
 197 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::deliver
-244 crates/nunchiro-core/src/team.rs::open_seat
+242 crates/nunchiro-core/src/team.rs::open_seat
 239 crates/nunchiro-core/src/server/listen.rs::serve_locked
 242 crates/nunchiro-core/src/sessions/observe.rs::Sessions::observe
 216 crates/nunchiro-core/src/queue/mod.rs::Queue::apply
@@ -27,7 +27,7 @@
 174 crates/nunchiro-core/src/team/turnover.rs::turn_over
 161 crates/nunchiro-core/src/sessions/launch.rs::Launch::prepare
 177 crates/nunchiro-core/src/sessions/settings.rs::Sessions::quit_settings
-162 crates/nunchiro-core/src/team.rs::window
+161 crates/nunchiro-core/src/team.rs::window
 177 crates/nunchiro-core/src/holder/local.rs::Local::spawn
 175 crates/nunchiro-core/src/session_context.rs::Cache::read
 158 crates/nunchiro-core/src/sessions/deliver.rs::Sessions::flush_enters

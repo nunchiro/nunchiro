@@ -240,6 +240,9 @@ pub enum Op {
         /// The window's "Start anyway": the seat opens past a memory hold (the owner's alone; the window is the owner).
         #[serde(default)]
         anyway: bool,
+        /// The mode that the user picked for a new conversation of a Lead: for this opening only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        permission_mode: Option<crate::api::CanonicalMode>,
     },
     /// The coordinator's turnover (`turnover::run`): `how` "now" is the ⋯ menu's New Lead; "finish" and "anyway"
     /// answer a failed handoff check's card.
@@ -1118,10 +1121,7 @@ pub(crate) fn open_seat<'a>(
     asked: Option<Level>,
     opener: impl Into<Opening<'a>>,
 ) -> Result<Opened, String> {
-    let (opener, checked, plain) = match opener.into() {
-        Opening::Plain(who) => (who, None, task.is_none()),
-        Opening::Message(who, place) => (who, place, false),
-    };
+    let (opener, checked, plain, press) = opener.into().parts(task);
     let lock = || registry.lock().map_err(|_| "session registry unavailable");
     let home = lock()?.home().to_path_buf();
     let team = Team::open(&home);
@@ -1321,6 +1321,7 @@ pub(crate) fn open_seat<'a>(
             Opener::Lead(caller) => sessions.launch_as(Some(caller), start.clone(), false)?,
         }
         .for_seat(&sessions, &mate, &opener, parent.as_deref())
+        .on_press(&sessions, press)
     };
     // A session starts now (an open seat that took the task returned above): a plugin's check, off the lock, before
     // anything is prepared.
@@ -1445,9 +1446,10 @@ fn withdraw(sessions: &mut Sessions, old: &str) -> Result<bool, String> {
 pub(crate) fn fresh_lead(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     id: &str,
-    how: Fresh,
+    how: impl Into<FreshPress>,
     wait: std::time::Duration,
 ) -> Result<Opened, String> {
+    let FreshPress(how, press) = how.into();
     if !HANDING
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?
@@ -1511,8 +1513,7 @@ pub(crate) fn fresh_lead(
         }
         (old, how, level, parent)
     };
-    let old_seat = old.clone();
-    if let Some(old) = old {
+    if let Some(old) = old.clone() {
         match how {
             Fresh::Close | Fresh::Now => {}
             Fresh::Handover => {
@@ -1567,10 +1568,10 @@ pub(crate) fn fresh_lead(
         id,
         None,
         level,
-        Opening::Message(Opener::Fresh(parent, None), Some(&place)),
+        Opening::Pressed(Opener::Fresh(parent, None), Some(&place), press),
     )?;
     // The new Lead reads the old one's handoff: it takes over the old seat's outside-read mark.
-    if let Some(old) = old_seat
+    if let Some(old) = old
         && let Some(source) = lock()?.read_outside(&old)
         && let Err(e) = crate::team::mark_outside(&home, &opened.session.id, source)
     {
@@ -1785,21 +1786,20 @@ pub fn window(
             id,
             fresh: None,
             anyway,
+            permission_mode: picked,
             ..
         } => {
-            let opener = if anyway {
-                Opener::WindowAnyway
-            } else {
-                Opener::Window
-            };
-            open_seat(registry, &id, None, None, opener).map(Opened::reply)
+            let opening = Opening::window(anyway, lead_press(&team, &id, picked)?);
+            open_seat(registry, &id, None, None, opening).map(Opened::reply)
         }
         Op::TeamOpen {
             id,
             fresh: Some(how),
             anyway,
+            permission_mode: picked,
             ..
         } => {
+            let press = lead_press(&team, &id, picked)?;
             // Before the handover: a held new conversation leaves the old seat running; Start anyway passes it, a
             // plugin's check as a memory hold.
             crate::pressure::check(crate::pressure::Who::Window, anyway, "new conversation")?;
@@ -1813,7 +1813,7 @@ pub fn window(
                 };
                 crate::plugins::check_start(home, crate::plugins::Asker::Owner, &start)?;
             }
-            fresh_lead(registry, &id, how, HANDOVER_WAIT).map(Opened::reply)
+            fresh_lead(registry, &id, FreshPress(how, press), HANDOVER_WAIT).map(Opened::reply)
         }
         Op::TeamTurnover { session, how } => turnover::window(registry, &session, how),
         Op::NotesRead { projects } => Ok(crate::project_notes::read_many(home, &projects)),
@@ -1840,8 +1840,8 @@ mod handover;
 pub use handover::Fresh;
 pub(crate) use handover::*;
 mod place;
-pub(crate) use place::{HELD_HERE, Opening, WINDOW_MESSAGE, held_here};
-use place::{former, not_taken, retire, same_place};
+pub(crate) use place::{FreshPress, HELD_HERE, LeadPress, Opening, WINDOW_MESSAGE, held_here};
+use place::{former, lead_press, not_taken, retire, same_place};
 mod secrets;
 pub(crate) use secrets::*;
 mod chief;

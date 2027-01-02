@@ -1,16 +1,17 @@
 //! The highest mode that a start may have. The runs that take each other's place are one line, and each line can stand
 //! under another one. The lowest mode of the line above a start and of each line above that one is its limit.
-use super::super::launch::{before_prompt, widens_above, without_mode_words};
+use super::super::launch::{before_prompt, continues_word, widens_above, without_mode_words};
 use super::super::launch_plan::Runtime;
 use super::{Launch, Sessions, StartSession};
 use crate::agent_permission::{ALLOW_SKIP, ClaudeLimits, START_IN_SKIP};
 use crate::api::{
-    AgentKind, Lineage,
+    AgentKind, CanonicalMode, Lineage,
     PermissionChoice::{self, Ask, Auto, FullAccess},
-    Session, SessionState,
+    Session, SessionState, StartMode,
 };
-use crate::caps::{Reach, WebReach, meet, rank};
+use crate::caps::{Reach, WebReach, meet, rank, start_choice::start_choice};
 use crate::home_lock::Mode;
+use crate::team::LeadPress;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -165,6 +166,8 @@ pub(crate) struct Held {
     pub(in crate::sessions) cap: PermissionChoice,
     /// The mode of the session that this start goes on for, when it ended or the user starts it again (`start_mode`).
     ran: Option<PermissionChoice>,
+    /// That session was in Plan, which `ran` counts as Ask.
+    ran_plan: bool,
     /// Restart closes this running tab before the window asks for its replacement.
     restarting: Option<String>,
     /// That session does not say its mode, so `ran` is `lost_mode`.
@@ -185,6 +188,8 @@ pub(crate) struct Held {
     /// What `Launch::words` needs from files, read by `prepare` off the registry lock: Claude's limits, the agent's own
     /// mode, and whether Codex's own sandbox is read-only. None until then, and for a restart: the strictest count.
     pub(in crate::sessions) own: Option<(ClaudeLimits, PermissionChoice, bool)>,
+    /// The user starts a Lead: the mode of the one before it is no limit (`Launch::starts_lead`).
+    pub(in crate::sessions) starts_lead: bool,
     /// Claude's own mode where it does less than Ask (`caps::below_ask`), read with `own`.
     pub(in crate::sessions) below: Option<&'static str>,
 }
@@ -200,6 +205,7 @@ impl Held {
             old: BTreeMap::new(),
             cap: FullAccess,
             ran: None,
+            ran_plan: false,
             restarting: None,
             guessed: false,
             restore_full: false,
@@ -209,6 +215,7 @@ impl Held {
             held: false,
             read_only: false,
             own: None,
+            starts_lead: false,
             below: None,
         }
     }
@@ -368,6 +375,22 @@ fn ran_in(sessions: &Sessions, launch: &Launch, id: &str, far: bool) -> (Permiss
     (runs.iter().map(mode).reduce(meet).unwrap_or(lost), told)
 }
 
+/// The last mode of the Lead whose conversation `start` continues. None when it is not known.
+fn lead_was_in(sessions: &Sessions, start: &StartSession) -> Option<CanonicalMode> {
+    let project = std::fs::canonicalize(&start.project).ok()?;
+    let runs = rows(sessions).filter(|m| continues(start, m) && m.project == project);
+    named_last(sessions, runs.max_by_key(|m| m.started_at)?)
+}
+
+/// The last mode of `row`. Plan counts as Ask, so only the recorded name tells it.
+pub(in crate::sessions) fn named_last(sessions: &Sessions, row: &Session) -> Option<CanonicalMode> {
+    use crate::caps::canonical::{from_choice, from_native, to_choice};
+    let last = sessions.last_mode(&row.id)?;
+    let ran = (row.ran_mode.as_deref()).and_then(|name| from_native(row.kind, name));
+    ran.filter(|mode| to_choice(*mode) == last)
+        .or(from_choice(last))
+}
+
 /// What counts for each start that goes on for a session whose mode is not known: Auto, for an ACP agent only when it
 /// starts in Auto by default, else Ask.
 fn lost_mode(start: &StartSession) -> PermissionChoice {
@@ -479,23 +502,7 @@ impl Launch {
         // What held `old` back, but none of its grants or roles. The runs that a resume continues (`Sessions::launch`) are
         // without a row that waits for an Undo.
         if let Some(row) = row.filter(|_| fits) {
-            // No shell starts in the vault: the mark would refuse the restart. Its agents get it from the lead above it.
-            if !shell && super::lineage_vaulted(sessions, old) {
-                self.restrict_to_vault();
-            }
-            self.no_mcp |= row.no_mcp;
-            let read_only = super::super::claude_modes::restart_is_read_only(sessions, old);
-            if !shell {
-                let unread = read_only.as_ref().err().cloned();
-                self.runtime.unread = unread.or(self.runtime.unread.take());
-            }
-            self.read_only |= row.read_only || read_only.unwrap_or(!shell);
-            // No other mode of Codex keeps a read-only sandbox.
-            if self.read_only && row.kind == AgentKind::Codex {
-                (self.limit.read_only, self.limit.cap) = (true, Ask);
-            }
-            let limits = [self.inherited_machine_cap, row.machine_access];
-            self.inherited_machine_cap = limits.into_iter().flatten().min();
+            self.keep_limits(sessions, row);
             // The grants of a bot are only for that bot, and nobody else gets more than them in its place.
             let own = || (row.effective_grants.clone()).unwrap_or_else(super::fail_closed_grants);
             let bot = taken.then(own);
@@ -520,6 +527,8 @@ impl Launch {
             None => Ask,
         };
         self.limit.ran = Some(ran);
+        let named = row.filter(|_| fits).and_then(|m| named_last(sessions, m));
+        self.limit.ran_plan = named == Some(CanonicalMode::Plan);
         if fits && !led && (shell || ended) {
             return;
         }
@@ -527,6 +536,132 @@ impl Launch {
         // A resume is under the leads of its runs already, and `follows` would say that the role of a Lead moves.
         if fits && self.start.resume.is_none() {
             self.follow(sessions, old);
+        }
+    }
+    /// What holds `row` back beside its mode, its leads and its grants.
+    fn keep_limits(&mut self, sessions: &Sessions, row: &Session) {
+        // No shell starts in the vault: the mark would refuse the restart. Its agents get it from the lead above it.
+        let shell = self.start.kind == AgentKind::Shell;
+        if !shell && super::lineage_vaulted(sessions, &row.id) {
+            self.restrict_to_vault();
+        }
+        self.no_mcp |= row.no_mcp;
+        let read_only = super::super::claude_modes::restart_is_read_only(sessions, &row.id);
+        if !shell {
+            let unread = read_only.as_ref().err().cloned();
+            self.runtime.unread = unread.or(self.runtime.unread.take());
+        }
+        self.read_only |= row.read_only || read_only.unwrap_or(!shell);
+        // No other mode of Codex keeps a read-only sandbox.
+        if self.read_only && row.kind == AgentKind::Codex {
+            (self.limit.read_only, self.limit.cap) = (true, Ask);
+        }
+        let limits = [self.inherited_machine_cap, row.machine_access];
+        self.inherited_machine_cap = limits.into_iter().flatten().min();
+    }
+    /// The user's press starts a Lead (`LeadPress`): in the mode picked for this start, else in Full access. Neither the
+    /// setting nor the mode of `old`, the Lead before it, is a limit; what else holds `old` back is. A Lead that goes on
+    /// in its conversation keeps its own last mode, and a picked one only lowers that.
+    pub(crate) fn starts_lead(
+        mut self,
+        sessions: &Sessions,
+        old: Option<&str>,
+        LeadPress(picked): LeadPress,
+    ) -> Self {
+        if let Some(row) = old.and_then(|id| sessions.entry_meta(id)) {
+            self.keep_limits(sessions, row);
+        }
+        let (kind, settings) = (self.start.kind, &self.settings);
+        let home = self.home_lock || crate::home_lock::in_home(&self.home, &self.start.project);
+        // These have a mode of their own, and refuse a picked one that does not fit.
+        let own = home || self.read_only || self.no_mcp && kind == AgentKind::Codex;
+        if own {
+            self.start.permission_mode = picked.map(|picked| StartMode::Picked { picked });
+            return self;
+        }
+        let allow = super::super::settings::allow_full_access(settings, &self.home);
+        let most = self
+            .capped()
+            .map(super::super::handoff::machine_access_to_choice);
+        let first = start_choice(kind, FullAccess, allow, None, most).first;
+        // The words of the Lead before it can name its mode.
+        let prompt = self
+            .start
+            .args
+            .split_off(before_prompt(kind, &self.start.args).len());
+        self.start.args = [without_mode_words(kind, &self.start.args), prompt].concat();
+        let last = lead_was_in(sessions, &self.start);
+        let mode = picked.or(first).into_iter().chain(last);
+        let mode = mode.reduce(crate::caps::canonical::stricter);
+        self.start.permission_mode = mode.map(|picked| StartMode::Picked { picked });
+        self.limit.starts_lead = true;
+        self
+    }
+    /// The user continues a conversation in its tab. That of a Lead that ended starts as a Lead again; a closed one gave
+    /// the role up.
+    pub(crate) fn lead_again(self, sessions: &Sessions) -> Self {
+        let project = std::fs::canonicalize(&self.start.project);
+        let ledger = crate::ledger::Ledger::open(&self.home).snapshot();
+        let (Ok(project), Ok(ledger)) = (project, ledger) else {
+            return self; // nobody knows whether it was a Lead
+        };
+        let leads = super::super::seats::is_project_lead;
+        let runs = sessions.prior_runs(&self.start, &project);
+        let again = runs.iter().any(|id| {
+            let (row, linked) = (&sessions.entries[id].meta, &sessions.entries[id].linked);
+            let here = row.state != SessionState::Closed && !row.side_chat;
+            here && leads(sessions, id, &project, linked.as_deref(), &ledger)
+        });
+        let picked = self.start.permission_mode.map(StartMode::mode);
+        match again {
+            true => self.starts_lead(sessions, None, LeadPress(picked)),
+            false => self,
+        }
+    }
+    /// The user's pick for this start takes the place of the mode in the saved command. A mode that the window keeps, and a
+    /// start that can go on in an earlier conversation, stay under that mode; one that is not readable counts as Manual.
+    pub(in crate::sessions) fn picks_over_saved_mode(&mut self) {
+        let (picked, kept) = match &mut self.start.permission_mode {
+            Some(StartMode::Picked { picked }) => (picked, false),
+            Some(StartMode::Kept(mode)) => (mode, true), // also a pick over a link
+            None => return,
+        };
+        let (kind, args, lead) = (self.start.kind, &self.start.args, self.limit.starts_lead);
+        let saved = std::mem::take(&mut self.approved_args);
+        self.approved_args = without_mode_words(kind, &saved);
+        let goes_on = kept
+            || self.machine.is_some()
+            || self.start.resume.is_some() && !lead
+            || args.iter().chain(&saved).any(|w| continues_word(kind, w));
+        if goes_on && self.approved_args.len() < saved.len() {
+            let plan = ["plan", "--permission-mode=plan"];
+            let plan = saved.iter().any(|w| plan.contains(&w.as_str()))
+                || crate::codex_sandbox::stated(&saved) == Some(true);
+            let mode = crate::caps::stated_mode(kind, &[&saved]).unwrap_or(Ask);
+            let mode = match plan {
+                true => Some(CanonicalMode::Plan),
+                false => crate::caps::canonical::from_choice(mode),
+            };
+            *picked = mode.map_or(*picked, |mode| {
+                crate::caps::canonical::stricter(*picked, mode)
+            });
+        }
+    }
+    /// The start was prepared without the lock, and the user can have switched "Allow Full access" off since.
+    pub(in crate::sessions) fn full_access_still_on(&self, now: &Sessions) -> Result<(), String> {
+        let words = [&self.permission, &self.approved_args, &self.start.args];
+        let full = words.iter().any(|w| crate::caps::names_bypass(w).is_some());
+        match full && !super::super::settings::allow_full_access(&now.settings, &now.home) {
+            true => Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into()),
+            false => Ok(()),
+        }
+    }
+    /// `starts_lead` for the seat of a bot, whose last seat this start follows.
+    pub(crate) fn on_press(self, sessions: &Sessions, press: Option<LeadPress>) -> Self {
+        let old = self.limit.follows.clone();
+        match press {
+            Some(press) => self.starts_lead(sessions, old.as_deref(), press),
+            None => self,
         }
     }
     /// The session whose work a new conversation goes on with. A resumed one has the marks of the runs it continues.
@@ -551,7 +686,8 @@ impl Launch {
     /// most the setting for new ones. Over a link also the Access of the link. A mode that is not known counts as a low
     /// one, never as a high one. The user can raise the session afterwards, up to `cap`. A start with words or an
     /// environment that the user gave has no such limit: what they do to the mode is not known here. Nor has Codex, and a
-    /// start of Claude in which the core names no mode (`settled`).
+    /// start of Claude in which the core names no mode (`settled`). A mode that the start names for a resume only lowers it,
+    /// for every agent and with any words.
     /// Keep the previous mode for the chat before applying today's limits.
     fn start_mode(&self, sessions: &Sessions) -> (PermissionChoice, Option<PermissionChoice>) {
         let (start, held, far) = (&self.start, &self.limit, self.machine.is_some());
@@ -559,14 +695,15 @@ impl Launch {
         let home = self.home_mode.is_some();
         // A linked ACP resume still has to respect the old choice with explicit start options.
         let linked_acp = far && start.kind == AgentKind::Acp && start.resume.is_some();
-        let typed = (held.typed || !self.env.is_empty()) && !linked_acp;
-        let ruled = matches!(start.kind, AgentKind::Claude | AgentKind::Acp);
+        let wish = start.permission_mode.filter(|_| start.resume.is_some());
+        let typed = (held.typed || !self.env.is_empty()) && !linked_acp && wish.is_none();
+        let ruled = matches!(start.kind, AgentKind::Claude | AgentKind::Acp) || wish.is_some();
         if !ruled || typed || held.switches || home && !far {
             return (FullAccess, None);
         }
         // Only a start of the user has `owner` or `owner_terminal`.
         let user = self.owner || self.owner_terminal;
-        if held.ran.is_none() && !(user && start.resume.is_some()) {
+        if held.ran.is_none() && !(user && start.resume.is_some() || wish.is_some()) {
             return (FullAccess, None);
         }
         let old = start.resume.as_ref();
@@ -574,10 +711,13 @@ impl Launch {
         let link = self
             .machine
             .map(super::super::handoff::machine_access_to_choice);
-        let setting = (!home).then(|| self.setting(sessions));
+        let setting = (!home && !held.starts_lead).then(|| self.setting(sessions));
         let previous = old.map(|(mode, _)| mode);
         let previous = previous.into_iter().chain(held.ran).reduce(meet);
-        let limits = [previous, link, setting].into_iter().flatten();
+        let wish = wish.map(|wish| crate::caps::canonical::to_choice(wish.mode()));
+        // The wish of a Lead is at most its last mode already, and an unknown one is no limit.
+        let before = previous.filter(|_| !held.starts_lead);
+        let limits = [before, link, setting, wish].into_iter().flatten();
         // The chat names an earlier mode only when it is known: nothing is lower than Ask.
         let told = old.is_none_or(|(_, told)| told) && !held.guessed;
         let named = previous.map(|mode| if told { mode } else { Ask });
@@ -600,7 +740,8 @@ impl Launch {
     /// that is certain: the words name one mode, and no word of the user is about the mode or all of them are. Else the
     /// start stays as it was prepared.
     fn now_lower(&self, sessions: &Sessions, words: &Words) -> Option<PermissionChoice> {
-        let old = sessions.entry_meta(self.limit.after.as_deref()?)?;
+        let after = self.limit.after.as_deref();
+        let old = sessions.entry_meta(after.filter(|_| !self.limit.starts_lead)?)?;
         let ((limits, ..), kind) = (self.limit.own?, self.start.kind);
         if old.kind != AgentKind::Claude || kind != old.kind || old.start_mode.is_some() {
             return None;
@@ -621,6 +762,41 @@ impl Launch {
         let ran = sessions.own_mode(&old.id)?;
         (!off && rank(mode) > rank(ran)).then_some(ran)
     }
+    /// Whether Plan is the lowest mode known for this start: that of the session that hands it the work, or with `ruled`
+    /// (`start_mode`) of the one that it goes on for. Plan counts as Ask, so no limit tells it.
+    fn goes_on_in_plan(&self, sessions: &Sessions, ruled: bool) -> bool {
+        let (start, held) = (&self.start, &self.limit);
+        let giver = held.after.as_deref().and_then(|id| sessions.entry_meta(id));
+        let giver = giver.filter(|m| !held.starts_lead && !continues(start, m));
+        // As in `ran_in`: a run that left the conversation does not count, nor does an ACP run of another project.
+        // A word such as `--continue` names no id: the agent takes the last conversation of the folder.
+        let mut words = self.approved_args.iter().chain(&start.args);
+        let by_word = start.resume.is_none()
+            && start.permission_mode.is_some()
+            && words.any(|word| continues_word(start.kind, word));
+        let old = rows(sessions).filter(|m| {
+            let here = m.kind != AgentKind::Acp || m.project == self.project;
+            let last = by_word && m.kind == start.kind && m.cwd == self.cwd;
+            last || ruled && here && continues(start, m) && m.agent_session_id == start.resume
+        });
+        let old = old.max_by_key(|m| m.started_at);
+        let plan = |m| named_last(sessions, m) == Some(CanonicalMode::Plan);
+        !self.home_lock && (ruled && held.ran_plan || giver.into_iter().chain(old).any(plan))
+    }
+    /// The words of this start in Plan.
+    fn in_plan(&self, args: &[String], previous: Option<PermissionChoice>) -> Words {
+        let (kind, mut to) = (self.start.kind, self.words(args, Ask));
+        for word in &mut to.permission {
+            match (kind, word.as_str()) {
+                (AgentKind::Claude, "manual") => *word = "plan".into(),
+                (AgentKind::Codex, "workspace-write") => *word = "read-only".into(),
+                _ => {}
+            }
+        }
+        let name = crate::caps::canonical::to_native(kind, CanonicalMode::Plan);
+        (to.ran_mode, to.begins, to.previous) = (name.map(String::from), Some(Ask), previous);
+        to
+    }
     /// The last step before the agent starts: a run that limits this start may have been lowered while it was prepared.
     /// The start is lowered then and not refused: the session before it may have stopped already.
     pub(in crate::sessions) fn settled(
@@ -630,8 +806,16 @@ impl Launch {
     ) -> (Words, PermissionChoice, Links) {
         let mut held = self.limit.clone();
         held.read(sessions, &self.start, &self.project);
+        let allow = super::super::settings::allow_full_access;
+        let on = allow(&sessions.settings, &sessions.home);
+        held.restore_full &= on;
+        // Switched off while this start was prepared: the agent's own settings can name Full access without a word here.
+        if !on && allow(&self.settings, &self.home) {
+            held.cap = meet(held.cap, Auto);
+        }
         let keeps = held.beside && self.start.kind == AgentKind::Claude;
-        let most = (held.after.as_deref()).map_or(FullAccess, |old| unnamed(sessions, old, keeps));
+        let after = held.after.as_deref().filter(|_| !held.starts_lead);
+        let most = after.map_or(FullAccess, |old| unnamed(sessions, old, keeps));
         held.cap = meet(held.cap, most);
         let links = held.links(sessions, &self.id);
         let mut words = self.words(args, held.cap);
@@ -643,7 +827,9 @@ impl Launch {
         // The next session of a Lead. A restart that names no mode goes on with the words of the session before it.
         let above = |ran| mode.map_or(held.own.is_some(), |mode| rank(mode) > rank(ran));
         let led = sessions.grants.led.as_ref();
-        let ran = led.map(|old| sessions.own_mode(old).unwrap_or(Ask));
+        let ran = led
+            .filter(|_| !held.starts_lead)
+            .map(|old| sessions.own_mode(old).unwrap_or(Ask));
         let ran = ran.filter(|ran| above(*ran));
         if let Some(ran) = ran.or_else(|| self.now_lower(sessions, &words)) {
             held.cap = meet(held.cap, ran);
@@ -662,8 +848,17 @@ impl Launch {
         // another Mac has no line here. Where the core names no mode, Claude goes on in the one in which the conversation
         // ended, and a word of the core would replace it.
         let far_lead = links.0.as_deref().and_then(crate::machines::caller_lead_id);
-        let below = !held.leads.is_empty() || far_lead.is_some();
+        // A mode named for a resume is never above the old one, also below a lead.
+        let wish = self.start.resume.is_some() && self.start.permission_mode.is_some();
+        let below = (!held.leads.is_empty() || far_lead.is_some()) && !wish;
         let (most, previous) = self.start_mode(sessions);
+        // Claude takes Plan from these words already, or goes on in it where the core names no mode.
+        let plan = ["--permission-mode", "plan"];
+        let stays = self.start.kind == AgentKind::Claude
+            && (named(&words).is_none() || words.permission.windows(2).any(|w| w == plan));
+        if !stays && self.goes_on_in_plan(sessions, previous.is_some()) {
+            return (self.in_plan(args, previous), held.cap, links);
+        }
         if self.start.kind == AgentKind::Acp
             && (!below || self.machine.is_some())
             && previous.is_some()
@@ -683,6 +878,9 @@ impl Launch {
         let mut to = self.words(args, most);
         if below || lower(&to) != Some(true) {
             return (words, held.cap, links);
+        }
+        if self.start.kind != AgentKind::Claude {
+            return (to, held.cap, links);
         }
         // The row names the mode in which the session begins, also where Claude's settings turn Auto off.
         to.ran_mode = crate::agent_permission::claude_start_mode(&to.permission).map(String::from);

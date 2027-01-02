@@ -158,6 +158,8 @@ impl Plan {
             }
             changes.push((at, new));
         }
+        // As after a restart: a kind without a record is not there.
+        next.records.retain(|_, all| !all.is_empty());
         let space = space * FRAME;
         Self {
             changes,

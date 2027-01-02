@@ -74,7 +74,7 @@ pub(crate) use item_ops::{
     item_answer,
 };
 pub use item_ops::{
-    ItemParams, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_wait_on,
+    ItemParams, OwnSeat, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_wait_on,
 };
 pub use lines::lines;
 pub use links::{LINKS_MAX, MAX_FOLLOWS_HOPS, Worker, WorkerState, workers};

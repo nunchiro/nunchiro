@@ -20,6 +20,16 @@ pub(crate) const ITEM_OPS: &[&str] = &[
     "review", "prove", "policy", "work", "note",
 ];
 
+/// What `agent start` names for the seat that the core chooses an agent for. The choice depends on none of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct OwnSeat {
+    pub name: String,
+    /// The start makes a new worktree for the seat.
+    #[serde(default)]
+    pub worktree: bool,
+}
+
 /// Additive M2 parameters carried on `Request::Task.item` (§3.7).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -50,6 +60,9 @@ pub struct ItemParams {
     pub follows: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_open: bool,
+    /// With `staff`: the caller's own name and worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<OwnSeat>,
     /// Optional claim receipt passed via `task done|drop --receipt "<sha> · <command> · <result>"` (§3.7).
     /// Server always stamps `ReceiptBy::Seat`; only `task prove` produces `ReceiptBy::Core`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

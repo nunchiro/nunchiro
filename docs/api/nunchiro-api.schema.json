@@ -7797,6 +7797,17 @@
             "null"
           ]
         },
+        "seat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OwnSeat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "With `staff`: the caller's own name and worktree."
+        },
         "to": {
           "type": [
             "string",
@@ -11057,6 +11068,23 @@
       },
       "required": [
         "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "OwnSeat": {
+      "description": "What `agent start` names for the seat that the core chooses an agent for. The choice depends on none of it.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "worktree": {
+          "default": false,
+          "description": "The start makes a new worktree for the seat.",
+          "type": "boolean"
+        }
+      },
+      "required": [
         "name"
       ],
       "type": "object"

@@ -569,3 +569,52 @@ fn rows_breaker_seat_without_a_model_name_is_named_on_the_task() {
         .remove(0);
     assert!(view.off_row.is_some());
 }
+
+/// `agent start` lets the core choose, and gives the seat its own name and a new worktree. The Lead works in the checkout
+/// of the task, so a seat without a worktree of its own may not write there.
+#[test]
+fn own_worktree_start_is_reserved_beside_a_working_writer() {
+    use crate::ledger::{OwnSeat, StaffFor, staff_plan};
+    let run = Run::new("own-seat", "Builder", "code");
+    let home = run.core.lock().unwrap().home.clone();
+    let (task, _) = (run.ledger)
+        .make(&run.place(), None, "Second", &[], false, 2)
+        .unwrap();
+    let staff = |purpose: StaffFor| {
+        staff_plan(
+            &run.core, &home, &task, "Builder", None, None, None, None, None, purpose,
+        )
+    };
+    let refused = staff(StaffFor::Keyed(None, "first")).unwrap_err();
+    assert!(refused.contains("checkout"), "{refused}");
+    let own = |name: &str| OwnSeat {
+        name: name.into(),
+        worktree: true,
+    };
+    let take = |reply: &Reply, name: &str| {
+        let Reply::Staff {
+            session, receipt, ..
+        } = reply
+        else {
+            panic!("not staffed: {reply:?}")
+        };
+        assert!(session.worktree);
+        let start = crate::api::StartSession {
+            label: name.into(),
+            ..session.clone()
+        };
+        let mut s = run.core.lock().unwrap();
+        crate::sessions::launch_plan::take(&mut s, receipt.as_deref(), None, &start, None)
+    };
+    let first = staff(StaffFor::Own(None, "first", &own("w1"))).unwrap();
+    // The same request again gets the same place. Another request gets none: the plan had one place left.
+    let again = staff(StaffFor::Own(None, "first", &own("w1"))).unwrap();
+    assert_eq!(
+        serde_json::to_value(&first).unwrap(),
+        serde_json::to_value(&again).unwrap()
+    );
+    let second = staff(StaffFor::Own(None, "second", &own("w2")));
+    assert!(second.is_err(), "{second:?}");
+    assert!(take(&first, "other").is_err(), "only the exact start");
+    assert!(take(&first, "w1").unwrap().is_some());
+}

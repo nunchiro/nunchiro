@@ -125,7 +125,7 @@ thread_local! {
     pub(crate) static ON_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-pub(crate) fn table_on() -> bool {
+pub fn table_on() -> bool {
     #[cfg(test)]
     if ON_HERE.get() {
         return true;

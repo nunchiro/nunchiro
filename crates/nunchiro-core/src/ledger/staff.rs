@@ -6,7 +6,17 @@ pub(super) use launch_plan::{attach, off_row, rows_for_staffing, take};
 #[derive(Clone, Copy)]
 pub(crate) enum StaffFor<'a> {
     Keyed(Option<&'a str>, &'a str),
-    Hand { replacing: Option<&'a String> },
+    /// The same for `agent start`, which gives the seat its own name and can make a worktree for it.
+    Own(Option<&'a str>, &'a str, &'a OwnSeat),
+    Hand {
+        replacing: Option<&'a String>,
+    },
+}
+
+impl StaffFor<'_> {
+    fn new_worktree(self) -> bool {
+        matches!(self, Self::Own(_, _, own) if own.worktree)
+    }
 }
 
 /// Slice i: what to start for a seat of `role` on `task` (`Reply::Staff`); `seat_up` then starts it. The lead's
@@ -33,7 +43,7 @@ pub(crate) fn staff_plan(
         return Err(format!("task {} is closed", task.id));
     }
     let (role, pin) = planned_role(home, &ledger.try_place(&task.place)?, role, asked_kind)?;
-    if let StaffFor::Keyed(_, key) = purpose
+    if let StaffFor::Keyed(_, key) | StaffFor::Own(_, key, _) = purpose
         && let Some(reply) = launch_plan::recover(registry, task, &role, key)?
     {
         return Ok(reply);
@@ -47,6 +57,12 @@ pub(crate) fn staff_plan(
         }
     }
     let folder = folder_of(task, path)?;
+    if purpose.new_worktree() && folder.is_some() {
+        return Err(format!(
+            "task {} has a worktree already; start the seat without --worktree",
+            task.id
+        ));
+    }
     seat_gates(
         registry,
         home,
@@ -59,10 +75,10 @@ pub(crate) fn staff_plan(
         },
     )?;
     let (caller, prior, key) = match purpose {
-        StaffFor::Keyed(by, key) => (by, None, key),
+        StaffFor::Keyed(by, key) | StaffFor::Own(by, key, _) => (by, None, key),
         StaffFor::Hand { replacing } => (None, replacing.map(String::as_str), ""),
     };
-    launch_plan::plan(
+    let staffed = launch_plan::plan(
         registry,
         home,
         launch_plan::Request {
@@ -78,7 +94,11 @@ pub(crate) fn staff_plan(
             protected: false,
             key,
         },
-    )
+    )?;
+    match purpose {
+        StaffFor::Own(_, _, own) => launch_plan::own_seat(registry, staffed, own),
+        _ => Ok(staffed),
+    }
 }
 
 pub(super) fn planned_role(
@@ -474,7 +494,7 @@ fn seat_gates(
     }: SeatGates<'_>,
 ) -> Result<(), String> {
     let (by, replacing) = match purpose {
-        StaffFor::Keyed(by, _) => (by, None),
+        StaffFor::Keyed(by, _) | StaffFor::Own(by, _, _) => (by, None),
         StaffFor::Hand { replacing } => (None, replacing),
     };
     if by.is_some() && task.watch.breaker_open {
@@ -483,7 +503,8 @@ fn seat_gates(
     let all = ledger.list()?;
     // K4 (§3.4): compute checkout keys outside both the registry and ledger locks.
     // MF-2: an unreadable checkout refuses a writer (`checkout_unresolved`) but in Home, a plain folder by design.
-    let checkout_check = if role.writes {
+    // The start checks a worktree that it makes itself: before that, nobody can write there.
+    let checkout_check = if role.writes && !purpose.new_worktree() {
         let dir = folder.unwrap_or(&task.place);
         match checkout_key(dir) {
             Ok(k) => Some((k, open_worktree_keys(&all))),

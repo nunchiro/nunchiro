@@ -36,6 +36,12 @@ pub(super) fn staff_asked(
     if by.is_some() {
         ctx.ledger.check_place_start(&task.place)?;
     }
+    let item = ask.item.as_ref();
+    let key = (item.and_then(|i| i.request_id.as_deref())).unwrap_or_default();
+    let purpose = match item.and_then(|i| i.seat.as_ref()) {
+        Some(own) => StaffFor::Own(by, key, own),
+        None => StaffFor::Keyed(by, key),
+    };
     staff_plan(
         ctx.registry,
         ctx.home,
@@ -46,13 +52,7 @@ pub(super) fn staff_asked(
         ask.effort.clone(),
         ask.account.clone(),
         None,
-        StaffFor::Keyed(
-            by,
-            ask.item
-                .as_ref()
-                .and_then(|i| i.request_id.as_deref())
-                .unwrap_or_default(),
-        ),
+        purpose,
     )
 }
 

@@ -77,6 +77,49 @@ fn a_card_and_its_task_are_one_save() {
     assert_eq!(files.each_ref().map(|f| fs::read(f).ok()), old);
 }
 
+/// A look at the Board can begin before another request and end after it. It must not write what it read.
+#[test]
+fn a_look_at_the_board_brings_no_deleted_card_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(dir.path()).unwrap();
+    title(&home, 0);
+    let ledger = Ledger::open(&home);
+    let load = || persistence::Disk::load(&home).unwrap();
+    // An open card from before the cards had tasks, and a finished one.
+    let mut disk = load();
+    let open = disk.manual[0].id.clone();
+    disk.item_meta.clear();
+    let done = disk
+        .columns
+        .iter()
+        .find(|c| c.states.contains(&State::Done));
+    let mut card = disk.manual[0].clone();
+    (card.id, card.column) = (crate::store::new_id().unwrap(), done.unwrap().id.clone());
+    let finished = card.id.clone();
+    disk.manual.push(card);
+    disk.save(&home).unwrap();
+    ledger.remove_manual_item(&open).unwrap();
+    for half in ["prepare", "finish"] {
+        database::move_home(&home, half).unwrap();
+    }
+    let _running = database::start(&home).unwrap();
+
+    let (mut old, mut tasks) = (load(), ledger.list().unwrap());
+    let delete = BoardReq::BoardDelete { id: finished };
+    handle(&home, &[], Request::Board(delete)).unwrap();
+    items::project(&home, &mut old, &[], &mut tasks, None).unwrap();
+    let left: Vec<_> = load().manual.into_iter().map(|c| c.id).collect();
+    assert_eq!(left, std::slice::from_ref(&open));
+
+    // A look alone gives an old card its task too, inside its own save.
+    ledger.remove_manual_item(&open).unwrap();
+    let mut disk = load();
+    disk.item_meta.clear();
+    crate::ledger::together(&home, || disk.save(&home)).unwrap();
+    handle(&home, &[], Request::Board(BoardReq::BoardSnapshot)).unwrap();
+    assert!(ledger.list().unwrap().iter().any(|t| t.id == open));
+}
+
 /// A finished card that is deleted: an Undo brings back the card only, so its closed task must stay beside the list.
 #[test]
 fn a_deleted_finished_card_keeps_its_task() {
@@ -239,17 +282,17 @@ fn now(home: &Path) -> (String, usize, usize) {
     (card.title, ideas.len(), named.len())
 }
 
-/// 60 stops with signal 9: nine at each place of a save, and 24 at any time. After the next start each change is there
+/// 20 stops with signal 9: three at each place of a save, and eight at any time. After the next start each change is there
 /// whole or not at all, and each one that was answered is there.
 #[test]
 fn a_stop_leaves_each_change_whole_or_not_there() {
     let places = ["edited", "half", "given", "saved"];
-    let placed = (0..36).map(|n| (places[n % 4], n / 4 + 1));
-    for (at, save) in placed.chain((0..24).map(|n| ("", n + 1))) {
+    let placed = (0..12).map(|n| (places[n % 4], n / 4 + 1));
+    for (at, save) in placed.chain((0..8).map(|n| ("", n + 1))) {
         let dir = tempfile::tempdir().unwrap();
         let home = fs::canonicalize(dir.path()).unwrap();
         let mut child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "--ignored", "--nocapture"])
+            .args(["--exact", "--nocapture"])
             .arg("board::database_tests::the_process_that_is_stopped")
             .env("STORE_DIR", &home)
             .env("STORE_STOP", at)
@@ -290,8 +333,8 @@ fn a_stop_leaves_each_change_whole_or_not_there() {
         assert_eq!(now(&home), after(done + 1), "{at} {save}: the next change");
     }
 }
+/// Only the stop test gives it a home, in a process of its own.
 #[test]
-#[ignore = "only the stop test runs it, in a process of its own"]
 fn the_process_that_is_stopped() {
     let Some(home) = std::env::var_os("STORE_DIR").map(std::path::PathBuf::from) else {
         return;

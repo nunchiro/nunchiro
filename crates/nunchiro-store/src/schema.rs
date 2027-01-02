@@ -42,6 +42,11 @@ pub(crate) fn numbers(db: &Connection) -> rusqlite::Result<(i64, i64, i64)> {
     db.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
 }
 
+pub(crate) fn id(db: &Connection) -> rusqlite::Result<String> {
+    let sql = "SELECT value FROM meta WHERE key = 'store'";
+    db.query_row(sql, [], |r| r.get(0))
+}
+
 /// The words of SQLite and of its crate can hold a path or a value, so only the code goes on.
 pub(crate) fn plain(what: &str, e: &rusqlite::Error) -> String {
     match e.sqlite_error() {
@@ -131,12 +136,16 @@ pub(crate) fn look(path: &Path) -> Result<(), String> {
     }
     version(word(60))
 }
+const OTHER: &str = "the task database has version";
+pub(crate) fn is_other_version(error: &str) -> bool {
+    error.starts_with(OTHER)
+}
 fn version(found: u32) -> Result<(), String> {
     if found == SCHEMA {
         return Ok(());
     }
     let known = format!("this build reads {SCHEMA}");
-    Err(format!("the task database has version {found}, {known}"))
+    Err(format!("{OTHER} {found}, {known}"))
 }
 
 /// Whether the last close moves the log into the file. Off until the file is known to be ours: that move is a write.

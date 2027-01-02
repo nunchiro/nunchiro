@@ -202,7 +202,11 @@ impl Inside {
 
 /// `now` and `inside` are held for a moment only, never during disk work.
 pub struct Store {
+    id: String,
+    pub(crate) path: PathBuf,
     wal: PathBuf,
+    /// One copy at a time; taken before `writer`.
+    pub(crate) copying: Mutex<()>,
     writer: Mutex<Writer>,
     inside: Mutex<Inside>,
     now: RwLock<Arc<State>>,
@@ -249,10 +253,14 @@ impl Store {
         let t = db.transaction().map_err(sql)?;
         schema::healthy(&t)?;
         let now = State::load(&t).map_err(sql)?;
+        let id = schema::id(&t).map_err(sql)?;
         drop(t);
         schema::empty_at_close(&db, true).map_err(sql)?;
         Ok(Self {
+            id,
+            path: path.into(),
             wal: schema::beside(path, "-wal"),
+            copying: Mutex::default(),
             writer: Mutex::new(Writer {
                 db,
                 trouble: Trouble::None,
@@ -264,6 +272,24 @@ impl Store {
             hook: Mutex::new(None),
             _owner: owner,
         })
+    }
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    /// Runs `f` between two saves, on a database that nobody else changed.
+    pub(crate) fn still<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if guard(&self.inside).thread == Some(std::thread::current().id()) {
+            return Err("no copy inside a save".into());
+        }
+        let mut writer = guard(&self.writer);
+        let why = "the last save is not settled, or another program changed the database";
+        self.ready(&mut writer).map_err(|_| why)?;
+        let same = self.same(&writer.db, &self.read());
+        same.map_err(|_| why)?;
+        f(&writer.db)
     }
     /// The last saved state. It never waits for a save. Take it once for each request, so that all its parts agree.
     pub fn read(&self) -> Arc<State> {

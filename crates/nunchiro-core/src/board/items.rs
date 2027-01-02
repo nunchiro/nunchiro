@@ -384,17 +384,18 @@ fn sync_manual_to_ledger(
     if pending.is_empty() {
         return false;
     }
-    let Ok(migrated) = Ledger::open(home).migrate_manual_items(&pending) else {
-        return false;
-    };
-    if migrated.is_empty() {
-        return false;
-    }
-    for id in &migrated {
-        disk.item_meta.entry(id.clone()).or_default().migrated = true;
-    }
-    let _ = disk.save(home);
-    true
+    crate::ledger::together(home, || {
+        let migrated = Ledger::open(home).migrate_manual_items(&pending)?;
+        if migrated.is_empty() {
+            return Ok(false);
+        }
+        for id in &migrated {
+            disk.item_meta.entry(id.clone()).or_default().migrated = true;
+        }
+        let _ = disk.save(home);
+        Ok(true)
+    })
+    .unwrap_or(false)
 }
 
 fn manual_place(home: &Path, card: &persistence::Manual, sessions: &[Session]) -> PathBuf {
@@ -411,17 +412,15 @@ fn manual_place(home: &Path, card: &persistence::Manual, sessions: &[Session]) -
 pub(super) fn sync_manual_put(
     home: &Path,
     columns: &[Column],
-    id: &str,
-    title: &str,
-    column: &str,
-    updated_at: u64,
-) {
+    card: &persistence::Manual,
+) -> Result<(), String> {
     if !items_enabled(home) {
-        return;
+        return Ok(());
     }
+    let (column, updated_at) = (card.column.as_str(), card.updated_at);
     let in_done = columns.iter().find(|c| c.id == column).is_some_and(is_done);
-    let _ = Ledger::open(home).sync_manual_edit(id, |t| {
-        let trimmed = title.trim();
+    Ledger::open(home).sync_manual_edit(&card.id, |t| {
+        let trimmed = card.title.trim();
         if !trimmed.is_empty() {
             t.title = trimmed.to_string();
         }
@@ -438,7 +437,8 @@ pub(super) fn sync_manual_put(
             t.closed = None;
         }
         t.updated = updated_at.max(t.updated);
-    });
+    })?;
+    Ok(())
 }
 
 /// Syncs an explicit `BoardMove` on a manual card into its ledger manual item (if present).
@@ -448,12 +448,12 @@ pub(super) fn sync_manual_move(
     id: &str,
     column: &str,
     updated_at: u64,
-) {
+) -> Result<(), String> {
     if !items_enabled(home) {
-        return;
+        return Ok(());
     }
     let in_done = columns.iter().find(|c| c.id == column).is_some_and(is_done);
-    let _ = Ledger::open(home).sync_manual_edit(id, |t| {
+    Ledger::open(home).sync_manual_edit(id, |t| {
         t.column = Some(column.to_string());
         t.closed = in_done.then(|| Closed {
             at: updated_at,
@@ -463,7 +463,8 @@ pub(super) fn sync_manual_move(
             }),
         });
         t.updated = updated_at.max(t.updated);
-    });
+    })?;
+    Ok(())
 }
 
 /// Syncs explicit `BoardTaskPut` fields on a manual card into its ledger manual item (if present).
@@ -474,13 +475,14 @@ pub(super) fn sync_manual_task_put(
     waits_on: Option<Vec<String>>,
     receipt: Option<Option<Receipt>>,
     updated_at: u64,
-) {
+) -> Result<(), String> {
     if !items_enabled(home) {
-        return;
+        return Ok(());
     }
-    let _ = Ledger::open(home).sync_manual_edit(id, |t| {
+    Ledger::open(home).sync_manual_edit(id, |t| {
         apply_manual_meta_fields(t, &reference, &waits_on, &receipt, updated_at);
-    });
+    })?;
+    Ok(())
 }
 
 fn apply_manual_meta_fields(
@@ -586,13 +588,17 @@ pub(super) fn apply_manual_item_task_put(
 }
 
 /// Syncs an explicit `BoardUndo` on a manual card back into its ledger manual item (if present).
-pub(super) fn sync_manual_undo(home: &Path, columns: &[Column], card: &persistence::Manual) {
+pub(super) fn sync_manual_undo(
+    home: &Path,
+    columns: &[Column],
+    card: &persistence::Manual,
+) -> Result<(), String> {
     if !items_enabled(home) {
-        return;
+        return Ok(());
     }
     let col = super::manual_column(card, columns);
     let in_done = columns.iter().find(|c| c.id == col).is_some_and(is_done);
-    let _ = Ledger::open(home).sync_manual_edit(&card.id, |t| {
+    Ledger::open(home).sync_manual_edit(&card.id, |t| {
         if !card.title.trim().is_empty() {
             t.title = card.title.clone();
         }
@@ -612,7 +618,8 @@ pub(super) fn sync_manual_undo(home: &Path, columns: &[Column], card: &persisten
             }),
         });
         t.updated = card.updated_at.max(t.updated);
-    });
+    })?;
+    Ok(())
 }
 
 /// Output of projecting Work Items onto the board snapshot.
@@ -633,12 +640,12 @@ pub(super) fn project(
     sessions: &[Session],
     tasks: &mut Vec<Task>,
     merging: Option<&[String]>,
-) -> ItemProjection {
+) -> Result<ItemProjection, String> {
     if !items_enabled(home) {
-        return empty_projection();
+        return Ok(empty_projection());
     }
     if sync_manual_to_ledger(home, disk, sessions, tasks) {
-        *tasks = Ledger::open(home).list().unwrap_or_default();
+        *tasks = Ledger::open(home).list()?;
     }
     let (proj, stale_pins) = project_cards(home, disk, sessions, tasks, merging.unwrap_or(&[]));
     let to_clear: Vec<String> = stale_pins
@@ -649,7 +656,7 @@ pub(super) fn project(
     if !to_clear.is_empty() {
         let _ = Ledger::open(home).clear_stale_pins(&to_clear, crate::queue::now_ms());
     }
-    proj
+    Ok(proj)
 }
 
 /// Pure read-only Work Item projection for background decision reads (`decisions.rs`).
@@ -1424,7 +1431,7 @@ fn refuse_code_item_move(
         Some(CODE_ITEM_MOVE_REFUSED),
         now,
     );
-    let _ = disk.save(home);
+    let _ = disk.save_refusal(home);
     Err(
         "cannot move a code item: its column is derived from live state; use task settle, task wait, or task done"
             .into(),

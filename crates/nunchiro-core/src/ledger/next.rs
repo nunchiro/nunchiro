@@ -608,6 +608,25 @@ impl TakeState {
             Ok(((), true))
         })
     }
+    fn brief_told(
+        &self,
+        ledger: &Ledger,
+        #[cfg(test)] home: &Path,
+        id: &str,
+        seat: &Seat,
+    ) -> Result<(), String> {
+        if !self.briefed || !seat.briefed {
+            #[cfg(test)]
+            super::next_tests::boundary("seat", "before", home)?;
+            self.mark(ledger, id, |s, seat| {
+                seat.briefed = true;
+                s.briefed = true;
+            })?;
+            #[cfg(test)]
+            super::next_tests::boundary("seat", "after", home)?;
+        }
+        Ok(())
+    }
 }
 
 fn event_seen(home: &Path, key: &str) -> bool {
@@ -673,37 +692,37 @@ pub(super) fn deliver(
     let same_seat = |b: &package::Brief| b.session == id && b.at == seat.at;
     let saved = pkg.briefs.iter().find(|b| same_seat(b));
     let changed = saved.is_some_and(|b| b.text != package::masked(&brief));
-    if !state.brief_kept || changed {
-        #[cfg(test)]
-        super::next_tests::boundary("brief", "before", home)?;
-        if (saved.is_none() || changed)
-            && let Err(e) = packages.change(&task.id, |p| {
-                p.briefs.retain(|b| !same_seat(b));
-                package::keep_brief(p, id, label, &brief, seat.at)
-            })
-        {
-            brief_warn = format!(
-                "Warning: brief was not saved to task package. Repeat the same request with `--request {}` to retry the save ({e}).\n",
-                state.seq
-            );
-        } else {
+    // With the task database the brief, and that the seat has it, are one save.
+    super::together(home, || {
+        if !state.brief_kept || changed {
             #[cfg(test)]
-            super::next_tests::boundary("brief", "after", home)?;
-            if !state.brief_kept {
-                state.mark(ledger, id, |s, _| s.brief_kept = true)?;
+            super::next_tests::boundary("brief", "before", home)?;
+            if (saved.is_none() || changed)
+                && let Err(e) = packages.change(&task.id, |p| {
+                    p.briefs.retain(|b| !same_seat(b));
+                    package::keep_brief(p, id, label, &brief, seat.at)
+                })
+            {
+                brief_warn = format!(
+                    "Warning: brief was not saved to task package. Repeat the same request with `--request {}` to retry the save ({e}).\n",
+                    state.seq
+                );
+            } else {
+                #[cfg(test)]
+                super::next_tests::boundary("brief", "after", home)?;
+                if !state.brief_kept {
+                    state.mark(ledger, id, |s, _| s.brief_kept = true)?;
+                }
             }
         }
-    }
-    if !state.briefed || !seat.briefed {
-        #[cfg(test)]
-        super::next_tests::boundary("seat", "before", home)?;
-        state.mark(ledger, id, |s, seat| {
-            seat.briefed = true;
-            s.briefed = true;
-        })?;
-        #[cfg(test)]
-        super::next_tests::boundary("seat", "after", home)?;
-    }
+        state.brief_told(
+            ledger,
+            #[cfg(test)]
+            home,
+            id,
+            seat,
+        )
+    })?;
     if !state.note_sent {
         #[cfg(test)]
         super::next_tests::boundary("room", "before", home)?;

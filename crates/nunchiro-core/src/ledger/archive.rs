@@ -19,13 +19,35 @@ use std::sync::Mutex;
 
 const FILE: &str = "task-archive.jsonl";
 
-pub(super) type Stream = io::Take<File>;
+pub(super) type Stream = io::Take<Box<dyn Read + Send>>;
 
 /// Open under CHANGE. Later appends are outside this view.
 pub(super) fn snapshot(home: &Path) -> io::Result<Stream> {
+    if let Some(db) = crate::database::of(home).map_err(io::Error::other)? {
+        let bytes = stored(&db.read()).map_err(io::Error::other)?;
+        let n = bytes.len() as u64;
+        let all: Box<dyn Read + Send> = Box::new(io::Cursor::new(bytes));
+        return Ok(all.take(n));
+    }
     let f = crate::store::open_regular(&home.join(FILE))?;
     let n = f.metadata()?.len();
+    let f: Box<dyn Read + Send> = Box::new(f);
     Ok(f.take(n))
+}
+
+/// The same lines from the database: first the old file as it came, then each task that left the list since.
+fn stored(state: &nunchiro_store::State) -> Result<Vec<u8>, String> {
+    let mut all = vec![];
+    for line in state.lines(FILE) {
+        all.extend_from_slice(&line.bytes);
+        all.push(b'\n');
+    }
+    for mut task in state.old_tasks()? {
+        task["v"] = 1.into();
+        all.extend(task.to_string().into_bytes());
+        all.push(b'\n');
+    }
+    Ok(all)
 }
 
 #[derive(serde::Deserialize)]
@@ -42,13 +64,14 @@ pub(super) struct ResultRow {
     pub closed: Option<Closed>,
 }
 
+/// The rows of `wanted`, and how many lines cannot be read.
 /// Read once after releasing all locks. A newer row invalidates only its own key.
 pub(super) fn lookup(
     stream: Stream,
     wanted: &std::collections::BTreeSet<&str>,
-) -> io::Result<HashMap<String, ResultRow>> {
+) -> io::Result<(HashMap<String, ResultRow>, usize)> {
     let mut reader = io::BufReader::new(stream);
-    let mut rows = HashMap::new();
+    let (mut rows, mut bad) = (HashMap::new(), 0);
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -60,11 +83,13 @@ pub(super) fn lookup(
             // Exactly 4 MiB may still be followed by its delimiter.
             if reader.fill_buf()?.first() != Some(&b'\n') {
                 reader.skip_until(b'\n')?;
+                bad += 1;
                 continue;
             }
             reader.consume(1);
         }
         let Ok(k) = serde_json::from_slice::<Key>(&line) else {
+            bad += usize::from(!line.trim_ascii().is_empty());
             continue;
         };
         let id = format!("{}@{}", k.id, k.created);
@@ -73,16 +98,17 @@ pub(super) fn lookup(
         }
         if k.v > 1 {
             rows.remove(&id);
-        } else if k.v == 1
-            && let Ok(row) = serde_json::from_slice(&line)
-        {
-            rows.insert(id, row);
+        } else if k.v == 1 {
+            match serde_json::from_slice(&line) {
+                Ok(row) => drop(rows.insert(id, row)),
+                Err(_) => bad += 1,
+            }
         }
     }
     if reader.get_ref().limit() > 0 {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
-    Ok(rows)
+    Ok((rows, bad))
 }
 
 /// The last failure that the log holds, so that it is not said again at each save.

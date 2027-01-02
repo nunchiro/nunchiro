@@ -321,9 +321,10 @@ impl Sessions {
                 messages,
                 reset,
                 log: id,
-                pins: log.pins()?,
-                names: log.names(),
-                delivery: log.delivery(ROOM_READ_MAX, |seat, send| self.waits(seat, send))?,
+                // The messages show also while one of these files cannot be read.
+                pins: log.pins().unwrap_or_default(),
+                names: log.names().unwrap_or_default(),
+                delivery: log.delivery(ROOM_READ_MAX, |seat, send| self.waits(seat, send)),
             });
         }
         if let Request::RoomPin {
@@ -514,10 +515,10 @@ impl Sessions {
                 .find(|m| !left(m) && !open_ask(std::slice::from_ref(m), asked)),
         };
         Ok(if let Some(reply) = reply {
-            self.room.waits.remove(&key);
             if reply.to == seat {
                 log.reached(std::slice::from_ref(&reply.id))?;
             }
+            self.room.waits.remove(&key);
             vec![reply]
         } else if give_up && asked.asked_first() {
             self.room.waits.remove(&key);

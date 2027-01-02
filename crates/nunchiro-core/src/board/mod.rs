@@ -117,6 +117,8 @@ pub(crate) fn needs_projection(request: &Request) -> bool {
 }
 #[cfg(test)]
 mod card_tests;
+#[cfg(test)]
+pub(crate) mod database_tests;
 mod items;
 #[cfg(test)]
 mod items_tests;
@@ -255,7 +257,7 @@ pub fn handle(home: &Path, sessions: &[Session], request: Request) -> Response {
 
 /// `handle` with the name history records for the writer.
 pub fn handle_as(home: &Path, sessions: &[Session], request: Request, actor: &str) -> Response {
-    run(home, sessions, Err(request), actor, None)
+    answer(home, sessions, Err(request), actor, None)
 }
 
 /// `handle_as` with active merge-card task ids so `Source::Item` derives `needs_you` accurately.
@@ -266,7 +268,7 @@ pub(crate) fn handle_as_merging(
     actor: &str,
     merging: &[String],
 ) -> Response {
-    run(home, sessions, Err(request), actor, Some(merging))
+    answer(home, sessions, Err(request), actor, Some(merging))
 }
 
 /// V2.5-36: the task writes (`board_task_put`, `board_undo`); replies with the snapshot as `handle` does.
@@ -276,7 +278,7 @@ pub fn handle_task(
     request: BoardTaskRequest,
     actor: &str,
 ) -> Response {
-    run(home, sessions, Ok(request), actor, None)
+    answer(home, sessions, Ok(request), actor, None)
 }
 
 pub(crate) fn handle_task_merging(
@@ -286,10 +288,10 @@ pub(crate) fn handle_task_merging(
     actor: &str,
     merging: &[String],
 ) -> Response {
-    run(home, sessions, Ok(request), actor, Some(merging))
+    answer(home, sessions, Ok(request), actor, Some(merging))
 }
 
-fn run(
+fn answer(
     home: &Path,
     sessions: &[Session],
     request: Result<BoardTaskRequest, Request>,
@@ -300,6 +302,27 @@ fn run(
         return Err("board actor must have 1 to 256 bytes".into());
     }
     let merging_slice = merging.unwrap_or(&[]);
+    let changes = changes(home, &request)?;
+    let (disk, reset) =
+        crate::ledger::together(home, || run(home, sessions, request, actor, merging_slice))?;
+    let tasks = crate::ledger::Ledger::open(home).list();
+    let tasks = tasks.map_err(|e| not_shown(changes, e))?;
+    if reset {
+        eprintln!("board: stale completion markers reset");
+    }
+    let shown = build_snapshot(home, disk, sessions, tasks, merging);
+    let board = shown.map_err(|e| not_shown(changes, e))?;
+    Ok(Reply::BoardSnapshot { board })
+}
+
+/// The saved Board after the request, and whether it forgot marks of sessions.
+fn run(
+    home: &Path,
+    sessions: &[Session],
+    request: Result<BoardTaskRequest, Request>,
+    actor: &str,
+    merging_slice: &[String],
+) -> Result<(persistence::Disk, bool), String> {
     let mut disk = persistence::Disk::load(home)?;
     let old = disk.clone();
     let reset = reconcile_sessions(&mut disk, sessions);
@@ -370,7 +393,7 @@ fn run(
                 card.column = column;
                 commit(card, before, actor)?;
                 let c = card.clone();
-                items::sync_manual_put(home, &disk.columns, &id, &c.title, &c.column, c.updated_at);
+                items::sync_manual_put(home, &disk.columns, &c)?;
             } else {
                 if disk.manual.len() >= 4096 {
                     return Err("board manual card limit exceeded".into());
@@ -413,7 +436,7 @@ fn run(
             card.column = column;
             commit(card, before, actor)?;
             let (col, updated_at) = (card.column.clone(), card.updated_at);
-            items::sync_manual_move(home, &disk.columns, &id, &col, updated_at);
+            items::sync_manual_move(home, &disk.columns, &id, &col, updated_at)?;
         }
         BoardReq::BoardMove {
             source: Source::Item,
@@ -497,13 +520,25 @@ fn run(
     if disk != old {
         disk.save(home)?;
     }
-    if reset {
-        eprintln!("board: stale completion markers reset");
+    Ok((disk, reset))
+}
+
+/// Whether the request can write. Then the tasks are read before its first write: a refused request changes nothing.
+fn changes(home: &Path, request: &Result<BoardTaskRequest, Request>) -> Result<bool, String> {
+    if matches!(
+        request,
+        Err(Request::Board(crate::api::BoardReq::BoardSnapshot))
+    ) {
+        return Ok(false);
     }
-    // v1b-16
-    let revision = write::revision(&disk);
-    let snapshot = build_snapshot(home, disk, sessions, revision, merging);
-    Ok(Reply::BoardSnapshot { board: snapshot })
+    crate::ledger::Ledger::open(home).list().map(|_| true)
+}
+
+fn not_shown(changes: bool, e: String) -> String {
+    match changes {
+        true => format!("The change is saved, but the Board cannot be shown: {e}"),
+        false => e,
+    }
 }
 
 fn delete_manual(home: &Path, disk: &mut persistence::Disk, id: &str) -> Result<(), String> {
@@ -515,7 +550,7 @@ fn delete_manual(home: &Path, disk: &mut persistence::Disk, id: &str) -> Result<
     let mut card = disk.manual.remove(at);
     let ledger = crate::ledger::Ledger::open(home);
     // Read first: the removal can tell an error after its write, and then the task is gone.
-    let tasks = ledger.list().unwrap_or_default();
+    let tasks = ledger.list()?;
     let mut keep = |task: crate::ledger::Task| {
         card.work = task.work;
         card.words = Some(Box::new((task.lines, task.notes)));
@@ -523,10 +558,17 @@ fn delete_manual(home: &Path, disk: &mut persistence::Disk, id: &str) -> Result<
     if let Some(task) = tasks.into_iter().find(|t| t.id == id) {
         keep(task);
     }
-    if crate::ledger::items_enabled(home)
-        && let Ok(Some(task)) = ledger.remove_manual_item(id)
-    {
-        keep(task);
+    if crate::ledger::items_enabled(home) {
+        match ledger.remove_manual_item(id) {
+            Ok(task) => {
+                if let Some(task) = task {
+                    keep(task);
+                }
+            }
+            // An error after the write: the task is gone, so the card goes too.
+            Err(_) if !ledger.list()?.iter().any(|t| t.id == id) => {}
+            Err(e) => return Err(e),
+        }
     }
     let mut waited_by = vec![];
     // V2.5-36: no card keeps waiting on a deleted one.
@@ -555,11 +597,12 @@ fn build_snapshot(
     home: &Path,
     mut disk: persistence::Disk,
     sessions: &[Session],
-    revision: String,
+    mut tasks: Vec<crate::ledger::Task>,
     merging: Option<&[String]>,
-) -> Snapshot {
-    let mut tasks = crate::ledger::Ledger::open(home).list().unwrap_or_default();
-    let proj = items::project(home, &mut disk, sessions, &mut tasks, merging);
+) -> Result<Snapshot, String> {
+    // v1b-16
+    let revision = write::revision(&disk);
+    let proj = items::project(home, &mut disk, sessions, &mut tasks, merging)?;
     let columns = disk.columns;
     // V2.5-36 + O2-07: a session attached to a task card or linked to a Work Item has no session card of its own.
     let mut attached: std::collections::BTreeSet<&str> = disk
@@ -620,7 +663,7 @@ fn build_snapshot(
     }
     // v1b-18: manual edits and board reads refresh the decision items at once.
     decisions::publish(home, decisions::raised(&columns, &cards), &disk.resolved);
-    Snapshot {
+    Ok(Snapshot {
         columns,
         cards,
         error: disk.config_error,
@@ -628,7 +671,7 @@ fn build_snapshot(
         // v1b-16
         revision,
         settings: disk.settings.unwrap_or_default(),
-    }
+    })
 }
 
 /// V2.5-36: `board_task_put` and `board_undo` on the loaded store; an error leaves it unwritten.
@@ -713,7 +756,7 @@ fn apply_task(
             validate_task(card)?;
             commit(card, before, actor)?;
             let updated_at = card.updated_at;
-            items::sync_manual_task_put(home, &id, ref_sync, waits_sync, receipt_sync, updated_at);
+            items::sync_manual_task_put(home, &id, ref_sync, waits_sync, receipt_sync, updated_at)?;
         }
         BoardTaskRequest::BoardUndo { id } => {
             apply_undo(home, disk, sessions, id, actor, merging)?;
@@ -791,7 +834,7 @@ fn apply_undo(
     card.updated_at = next_update(updated_at)?;
     push_change(card, actor, ChangeKind::Undo, Some(from), None);
     let snapshot_card = card.clone();
-    items::sync_manual_undo(home, &disk.columns, &snapshot_card);
+    items::sync_manual_undo(home, &disk.columns, &snapshot_card)?;
     Ok(())
 }
 
@@ -1242,13 +1285,9 @@ static LOADED: std::sync::Mutex<
 pub(crate) fn observe(home: &Path, sessions: impl FnOnce() -> Vec<Session>) -> Result<(), String> {
     // v1b-18: the tick also refreshes decision items (and, without board.json, still reads board.toml's sources).
     let sessions = std::cell::LazyCell::new(sessions);
-    let stamp = match std::fs::symlink_metadata(home.join("board.json")) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            decisions::refresh(home, &mut persistence::Disk::default(), || &sessions);
-            return Ok(());
-        }
-        Err(e) => return Err(e.to_string()),
-        Ok(meta) => persistence::Stamp::of(&meta),
+    let Some(stamp) = persistence::Stamp::now(home)? else {
+        crate::store::unread::set(&home.join("board.json"), None);
+        return decisions::refresh(home, &mut persistence::Disk::default(), || &sessions);
     };
     // The idle tick re-reads board.json only when its stamp (mtime, inode, size, ctime) moved.
     let cached = LOADED
@@ -1256,6 +1295,8 @@ pub(crate) fn observe(home: &Path, sessions: impl FnOnce() -> Vec<Session>) -> R
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .filter(|(h, s, _)| h == home && *s == stamp)
+        // After a failed read of the unchanged file only a good one takes its mark away.
+        .filter(|_| !crate::store::unread::marked(&home.join("board.json")))
         .map(|(_, _, d)| d.clone());
     let mut disk = match cached {
         Some(disk) => disk,
@@ -1266,12 +1307,13 @@ pub(crate) fn observe(home: &Path, sessions: impl FnOnce() -> Vec<Session>) -> R
             disk
         }
     };
-    decisions::refresh(home, &mut disk, || &sessions);
+    // The sessions' own moves are noted also while the tasks cannot be read.
+    let refreshed = decisions::refresh(home, &mut disk, || &sessions);
     let done_before = disk.done_at.clone();
     stamp_done(&mut disk, &sessions);
     let stamped = disk.done_at != done_before;
     if !stamped && disk.held.is_empty() && disk.seen.is_empty() {
-        return Ok(());
+        return refreshed;
     }
     let count = disk.held.len();
     let reset = reconcile_sessions(&mut disk, &sessions);
@@ -1282,7 +1324,7 @@ pub(crate) fn observe(home: &Path, sessions: impl FnOnce() -> Vec<Session>) -> R
     if reset {
         eprintln!("board: stale completion markers reset");
     }
-    Ok(())
+    refreshed
 }
 
 fn require_column(columns: &[Column], id: &str) -> Result<(), String> {

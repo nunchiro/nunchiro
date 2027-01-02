@@ -55,7 +55,8 @@ export type Direction = { goal: string; done?: string[]; judge?: string; stop?: 
 export type PlaceOp = 'way' | 'grant' | 'auto' | 'account' | 'merge-rule' | 'default-branch' | 'coordinator' | 'judge' | 'review-paths' | 'unattended' | 'small-fixes' | 'reviewer-family' | 'heavy' | 'direction-judge' | 'direction-start' | 'direction-drop';
 export type Role = { name: string; job: string; kind: string; model?: string; effort?: string; writes: boolean; coordinates?: boolean };
 
-type Snapshot = { tasks: TaskView[]; place: Place | null };
+/** `unread`: no list came yet, the core refused it. An empty `tasks` says nothing then. */
+type Snapshot = { tasks: TaskView[]; place: Place | null; unread?: boolean };
 type Store = { got: Snapshot; seats: string; subs: Set<(s: Snapshot) => void>; inFlight: boolean; dirty: boolean; again?: ReturnType<typeof setTimeout>; refresh: () => void; stop: () => void };
 
 // Shared per-(core, place) store: several mounted views call useTasks for the same place, so one in-flight `task list`
@@ -100,7 +101,10 @@ function openStore(core: CoreClient, place: string, seats: string): Store {
         (e: unknown) => {
           store.inFlight = false;
           if (!store.subs.size) return;
-          if (hasRefusalCode(e, 'too_many_requests')) store.again = setTimeout(() => ((store.again = undefined), store.refresh()), 100);
+          if (hasRefusalCode(e, 'too_many_requests')) return void (store.again = setTimeout(() => ((store.again = undefined), store.refresh()), 100));
+          if (store.got.place || store.got.unread) return;
+          store.got = { ...NONE, unread: true };
+          store.subs.forEach((f) => f(store.got));
         },
       );
     },
@@ -127,7 +131,7 @@ function openStore(core: CoreClient, place: string, seats: string): Store {
   return store;
 }
 
-export function useTasks(core: CoreClient, place: string | null, connected: boolean, sessions: Session[]): { tasks: TaskView[]; place: Place | null } {
+export function useTasks(core: CoreClient, place: string | null, connected: boolean, sessions: Session[]): Snapshot {
   const [got, setGot] = useState<Snapshot>(NONE);
   // Only what a task's state reads from a session: which runs and whether it works or waits.
   const seats = sessions.map((s) => `${s.id}:${s.state}:${shownStatus(s)}`).join(',');

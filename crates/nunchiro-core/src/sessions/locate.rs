@@ -76,26 +76,50 @@ pub fn serve(registry: &Mutex<Sessions>, from: &str, to: &str) -> Response {
         .project_locate(from, &to)
 }
 
-/// Files as they were before the edit.
-struct Before(Vec<(PathBuf, Option<Vec<u8>>)>);
+/// What a file holds; `None`: there is no file.
+type Held = Option<Vec<u8>>;
+/// Files as they were before the edit, and as the edit wrote them.
+/// The last field: how the task database goes back.
+struct Before(
+    Vec<(PathBuf, Held, Option<Held>)>,
+    Option<crate::ledger::WayBack>,
+);
 impl Before {
-    fn keep(&mut self, path: PathBuf) -> Result<(), String> {
+    fn read(path: &Path) -> Result<Held, String> {
         // A regular file only, with sessions.json's own size cap: a link is not read through, and a FIFO planted at a
         // store's name cannot hold the registry lock.
-        let read = store::open_regular(&path).and_then(|file| store::read_capped(file, 64 << 20));
-        let old = match read {
-            Ok(bytes) => Some(bytes),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(format!("{}: {e}", path.display())),
-        };
-        self.0.push((path, old));
+        match store::open_regular(path).and_then(|file| store::read_capped(file, 64 << 20)) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+    fn keep(&mut self, path: PathBuf) -> Result<(), String> {
+        let old = Self::read(&path)?;
+        self.0.push((path, old, None));
         Ok(())
     }
-    /// Every kept file is as it was again; one that cannot be put back is logged, and the rest still are.
+    /// A step of the edit ended, also with an error: what the files named `names` hold now is its work.
+    fn wrote<T>(&mut self, names: &[&str], done: Result<T, String>) -> Result<T, String> {
+        for (path, old, own) in &mut self.0 {
+            if names.iter().any(|name| path.ends_with(name)) {
+                *own = Self::read(path).ok().filter(|now| now != old);
+            }
+        }
+        done
+    }
+    /// Every file that still holds what the edit wrote is as it was again. One that cannot be put back, or that another
+    /// writer changed since, is logged.
     fn back(self) {
-        for (path, old) in self.0 {
+        if let Some(Err(e)) = self.1.map(|back| back()) {
+            eprintln!("locate: the tasks were not put back: {e}");
+        }
+        for (path, old, own) in self.0 {
             let put = match old {
-                Some(bytes) if store::read_regular(&path).is_ok_and(|now| now == bytes) => Ok(()),
+                now if Self::read(&path).is_ok_and(|held| held == now) => Ok(()),
+                _ if own.is_none() || Self::read(&path).ok() != own => {
+                    Err("it does not hold what the move wrote".into())
+                }
                 Some(bytes) => store::atomic_write(&path, &bytes),
                 None => match fs::remove_file(&path) {
                     Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
@@ -142,7 +166,7 @@ impl Sessions {
         // From before the first copy to the end, the way back too: a proposal or an answer waits for the whole move.
         let mut notes = crate::notes::Notes::open(&home).moving()?;
         notes.check(old, new)?;
-        let mut before = Before(vec![]);
+        let mut before = Before(vec![], None);
         let icons = [old, new].map(|p| crate::projects::icon_files(&home, p));
         for file in STORES
             .map(|f| home.join(f))
@@ -153,7 +177,7 @@ impl Sessions {
         }
         let plan = crate::ledger::road::Moving::begin(&home, old, new).ready()?;
         let rows = self.rows_located(old, new);
-        match self.stores_located(old, new, &next, &mut notes) {
+        match self.stores_located(old, new, &next, &mut notes, &mut before) {
             Ok(settings) => {
                 room::located(self, old, new);
                 self.tree = Ok(next.clone());
@@ -224,28 +248,40 @@ impl Sessions {
         to: &Path,
         tree: &crate::tree::Tree,
         notes: &mut crate::notes::Moving,
+        before: &mut Before,
     ) -> Result<Option<Settings>, String> {
         let home = self.home.clone();
-        tree.save(&home)?;
-        let settings = settings_located(&home, from, to)?;
-        crate::ledger::Ledger::open(&home).locate(from, to)?;
-        task_answers::locate(&home, from, to)?;
+        before.wrote(&["tree.toml"], tree.save(&home))?;
+        let settings = settings_located(&home, from, to);
+        let settings = before.wrote(&["settings.json"], settings)?;
+        let ledger = crate::ledger::Ledger::open(&home).locate(from, to);
+        before.1 = before.wrote(&["ledger.json"], ledger)?;
+        let answers = task_answers::locate(&home, from, to);
+        before.wrote(&["task-answers.json"], answers)?;
         notes.go(from, to)?;
-        crate::team::Team::open(&home).locate(from, to)?;
-        worktrees_located(&home, from, to)?;
+        let team = crate::team::Team::open(&home).locate(from, to);
+        before.wrote(&["team/team.json", "team/bots.json"], team)?;
+        let worktrees = worktrees_located(&home, from, to);
+        before.wrote(&["worktrees.json"], worktrees)?;
         // Grants fail closed: the old folder's are dropped, none is carried to the new one.
-        crate::tokens::revoke_project(&home, from)?;
-        setup_approval_dropped(&home, from)?;
-        self.schedules.locate(from, to)?; // moved switched off
-        self.save()?;
+        let tokens = crate::tokens::revoke_project(&home, from);
+        before.wrote(&["tokens.json"], tokens)?;
+        let approvals = setup_approval_dropped(&home, from);
+        before.wrote(&["approvals.json"], approvals)?;
+        let schedules = self.schedules.locate(from, to); // moved switched off
+        before.wrote(&["schedules.json"], schedules)?;
+        let sessions = self.save();
+        before.wrote(&["sessions.json"], sessions)?;
         for (old, new) in crate::projects::icon_files(&home, from)
             .into_iter()
             .zip(crate::projects::icon_files(&home, to))
         {
             let _ = fs::remove_file(&new); // an icon left by a project removed from this folder
-            if let Ok(bytes) = store::read_regular(&old) {
-                store::atomic_write(&new, &bytes)?;
-            }
+            let copied = match store::read_regular(&old) {
+                Ok(bytes) => store::atomic_write(&new, &bytes),
+                Err(_) => Ok(()),
+            };
+            before.wrote(&[&new.to_string_lossy()], copied)?;
         }
         // Last, as a rename has no way back here: nothing after it can fail.
         // shortcut: a room already at the new folder (of a project removed from it) stays, and this project's room is
@@ -366,6 +402,9 @@ fn worktrees_located(home: &Path, from: &Path, to: &Path) -> Result<(), String> 
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "locate_tests.rs"]
+mod back_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

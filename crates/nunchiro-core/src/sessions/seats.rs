@@ -3,25 +3,31 @@ use super::start::limit::{rows, set_parent, take_line};
 use super::*;
 use crate::ledger::resume::StopPoint;
 pub(super) fn lead_origin<'a>(s: &'a Sessions, id: &str) -> Option<(String, &'a Path)> {
-    let leads: Vec<String> = crate::team::Team::open(&s.home)
-        .list()
-        .ok()?
-        .into_iter()
-        .filter(|t| t.lead)
-        .map(|t| t.id)
-        .collect();
-    let coordinators = crate::ledger::Ledger::open(&s.home).coordinators();
-    let mut meta = &s.entries.get(id)?.meta;
+    let ledger = crate::ledger::Ledger::open(&s.home).load_snapshot();
+    lead_origin_in(s, id, &ledger).ok()?
+}
+pub(super) fn lead_origin_in<'a>(
+    s: &'a Sessions,
+    id: &str,
+    ledger: &crate::ledger::LedgerSnapshot,
+) -> Result<Option<(String, &'a Path)>, String> {
+    let all = crate::team::Team::open(&s.home).list()?;
+    let leads = |id: &String| all.iter().any(|t| t.lead && t.id == *id);
+    let mut next = Some(id);
     for _ in 0..32 {
-        if coordinators.contains(&meta.id) {
-            return Some((meta.id.clone(), &meta.project));
+        let Some(entry) = next.and_then(|id| s.entries.get(id)) else {
+            break;
+        };
+        let meta = &entry.meta;
+        if ledger.coordinates(&meta.id) {
+            return Ok(Some((meta.id.clone(), &meta.project)));
         }
-        if let Some(t) = meta.teammate.as_ref().filter(|t| leads.contains(t)) {
-            return Some((t.clone(), &meta.project));
+        if let Some(t) = meta.teammate.as_ref().filter(|t| leads(t)) {
+            return Ok(Some((t.clone(), &meta.project)));
         }
-        meta = &s.entries.get(meta.parent.as_ref()?)?.meta;
+        next = meta.parent.as_deref();
     }
-    None
+    Ok(None)
 }
 
 /// Whether `id` itself currently holds the Lead seat of `project` (no ancestor walk).
@@ -250,7 +256,9 @@ impl Sessions {
             || entry.meta.parent.is_some()
             || entry.meta.no_mcp
             || self.launched_read_only(id)
-            || crate::ledger::Ledger::open(&self.home).seats_read_only(&[id.to_string()])
+            || crate::ledger::Ledger::open(&self.home)
+                .seats_read_only(&[id.to_string()])
+                .unwrap_or(true)
     }
     /// ORCH-2 K3 step 5: raw Shift+Tab escapes cycle Claude's mode past its ceiling; a capped session changes mode
     /// only through `set_mode`.
@@ -287,14 +295,19 @@ impl Sessions {
     /// The lead key of a place: the session the user made its coordinator, else its lead bot's id. Tasks, room lines
     /// and the core's nudges go to this key's seat (`seat_in`).
     pub(crate) fn coordinator_key(&self, place: &Path) -> Option<String> {
-        let named = crate::ledger::Ledger::open(&self.home).coordinator(place);
-        lead_key(&self.home, place, named)
+        // Not the lead bot's id while nobody knows whom the user named.
+        let rules = crate::ledger::Ledger::open(&self.home)
+            .try_place(place)
+            .ok()?;
+        lead_key(&self.home, place, rules.coordinator)
     }
     /// A session's close of a place's coordinator is refused: the coordinator is the user's choice, and its close would
     /// clear it. The user's own close still does.
     pub(crate) fn not_the_coordinator(&self, id: &str) -> Result<(), String> {
-        match crate::ledger::Ledger::open(&self.home).coordinated_by(id) {
-            Some(place) => Err(format!(
+        let places = crate::ledger::Ledger::open(&self.home).places()?;
+        let its = |p: &crate::ledger::Place| p.coordinator.as_deref() == Some(id);
+        match places.into_iter().find(|(_, p)| its(p)) {
+            Some((place, _)) => Err(format!(
                 "that session coordinates {}: only the user closes it",
                 place.file_name().unwrap_or_default().to_string_lossy()
             )),
@@ -369,7 +382,9 @@ impl Sessions {
         project: Option<&Path>,
         start: &StartSession,
     ) -> Result<Launch, String> {
-        let place = project.map(|p| self.ledger_place(p)).unwrap_or_default();
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let place = project.map(|p| ledger.try_place(p)).transpose()?;
+        let place = place.unwrap_or_default();
         crate::ledger::goal::seat_gate(&place, queue::now_ms())?;
         self.launch_as(None, start.clone(), false)
     }
@@ -384,18 +399,13 @@ impl Sessions {
     /// tasks, report) and the window draws the card again as the stopped run's report. Running seats go on.
     /// The ledger is read only when its file changed or the next stop time is due (one stat a tick otherwise).
     pub(crate) fn goal_stops(&mut self, now: u64) {
-        static NEXT: std::sync::Mutex<Option<(std::time::SystemTime, Option<u64>)>> =
-            std::sync::Mutex::new(None);
+        static NEXT: std::sync::Mutex<(crate::ledger::Stamp, Option<u64>)> =
+            std::sync::Mutex::new((None, None));
         static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let ledger = crate::ledger::Ledger::open(&self.home);
-        let stamp = fs::metadata(self.home.join("ledger.json"))
-            .and_then(|m| m.modified())
-            .ok();
+        let stamp = crate::ledger::Ledger::stamp(&self.home);
         let Ok(mut next) = NEXT.lock() else { return };
-        if let (Some(stamp), Some((seen, due))) = (stamp, *next)
-            && seen == stamp
-            && due.is_none_or(|t| now < t)
-        {
+        if stamp.is_some() && next.0 == stamp && next.1.is_none_or(|t| now < t) {
             return;
         }
         let stopped = match ledger.stop_goal_runs(now) {
@@ -410,10 +420,10 @@ impl Sessions {
                 return;
             }
         };
-        *next = fs::metadata(self.home.join("ledger.json"))
-            .and_then(|m| m.modified())
-            .ok()
-            .map(|stamp| (stamp, ledger.next_goal_stop()));
+        *next = (
+            crate::ledger::Ledger::stamp(&self.home),
+            ledger.next_goal_stop(),
+        );
         drop(next);
         for (place, d) in stopped {
             if let Some(lead) = self.coordinator_key(&place) {
@@ -577,7 +587,7 @@ impl Sessions {
     ) -> Result<String, String> {
         let team = crate::team::Team::open(&self.home);
         let all = team.list()?;
-        let ledger = crate::ledger::Ledger::open(&self.home);
+        let ledger = crate::ledger::Ledger::open(&self.home).snapshot()?;
         let seat = self
             .entries
             .get(&caller.id)
@@ -592,9 +602,8 @@ impl Sessions {
                 .iter()
                 .find(|t| t.lead && Some(t.id.as_str()) == seat)
                 .filter(|t| {
-                    ledger
-                        .coordinator(t.project.as_deref().unwrap_or(&team.home()))
-                        .is_none()
+                    let place = t.project.clone().unwrap_or_else(|| team.home());
+                    ledger.place(&place).coordinator.is_none()
                 })
                 .map(|t| t.project.clone()),
         }
@@ -1113,7 +1122,7 @@ impl Sessions {
     /// The place's playbook.toml as it is on disk against the rules in force: an edit made outside Settings raises (or
     /// replaces) its card; a file that says the rules in force again takes the card away.
     pub(crate) fn playbook_check(&mut self, place: &Path) -> Result<(), String> {
-        let current = crate::ledger::Ledger::open(&self.home).place(place);
+        let current = crate::ledger::Ledger::open(&self.home).try_place(place)?;
         let mine = |i: &queue::Decision| matches!(&i.owner, Some(queue::OwnerAsk::Playbook { place: p, .. }) if p == place);
         // The file is read once: the card shows, keeps and applies the same bytes.
         let Some(edit) = crate::playbook::edited(place, &current) else {
@@ -1197,8 +1206,8 @@ impl Sessions {
             });
         };
         let meta = &self.entries.get(&caller.id).ok_or("unknown session")?.meta;
-        let lead = self.team_lead_of(&caller.id);
-        let ledger = crate::ledger::Ledger::open(&self.home);
+        let ledger = crate::ledger::Ledger::open(&self.home).snapshot()?;
+        let lead = lead_origin_in(self, &caller.id, &ledger)?.map(|(key, _)| key);
         let place = match &lead {
             Some(lead) => match team.list()?.into_iter().find(|t| t.id == *lead) {
                 Some(t) => Some(t.project.unwrap_or_else(|| team.home())),
@@ -1208,7 +1217,7 @@ impl Sessions {
         }
         .ok_or("no place for this session")?;
         // The coordinator decides: the session the user named, else the place's lead bot's seat when none is named.
-        let decides = match ledger.coordinator(&place) {
+        let decides = match ledger.place(&place).coordinator {
             Some(c) => c == caller.id && self.legacy_role_seat(&c).is_some(),
             None => lead
                 .as_ref()
@@ -1851,7 +1860,7 @@ impl crate::ledger::NextHost for Sessions {
                 .as_ref()
                 .is_some_and(|seat| seat.hat.is_some())
             || self.not_the_coordinator(id).is_err()
-            || self.is_core_review_seat(id)
+            || self.is_core_review_seat(id)?
             || meta.read_only
             || self.launched_read_only(id)
             || meta.home_lock

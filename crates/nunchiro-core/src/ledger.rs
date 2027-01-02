@@ -18,6 +18,7 @@ mod card; // the words on a card: goal, now, next and the notes
 mod checkout; // which branch a project's checkout is on, and whether it is the default one
 pub mod close;
 mod coordinate;
+pub use coordinate::LedgerSnapshot;
 mod routing;
 pub use routing::{StaffingReceipt, WriterFact};
 mod defaults;
@@ -35,6 +36,8 @@ pub(crate) mod record;
 pub mod redact;
 mod remotes; // what a project's git remotes mean for the no-card route into main
 mod results;
+mod save; // reading, finishing and writing one change
+pub(crate) use save::{LedgerLock, Stamp, WayBack, together};
 pub(crate) mod resume;
 pub mod review;
 pub(crate) mod road;
@@ -126,35 +129,6 @@ pub struct Ledger {
     file: PathBuf,
 }
 
-/// In-memory snapshot of `ledger.json` parsed once per snapshot or refresh pass.
-#[derive(Default)]
-pub struct LedgerSnapshot {
-    tasks: Vec<Task>,
-    places: std::collections::BTreeMap<PathBuf, Place>,
-}
-
-impl LedgerSnapshot {
-    pub fn of_seat(&self, session: &str) -> Option<&Task> {
-        self.tasks
-            .iter()
-            .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == session))
-    }
-
-    pub fn seats_read_only(&self, prior: &[String]) -> bool {
-        let held: Vec<&Seat> = self
-            .tasks
-            .iter()
-            .flat_map(|t| &t.seats)
-            .filter(|s| prior.contains(&s.session))
-            .collect();
-        !held.is_empty() && held.iter().all(|s| !s.writes)
-    }
-
-    pub fn place(&self, place: &Path) -> Place {
-        self.places.get(place).cloned().unwrap_or_default()
-    }
-}
-
 fn trimmed_opt(s: Option<&str>) -> Option<&str> {
     s.map(str::trim).filter(|s| !s.is_empty())
 }
@@ -212,134 +186,15 @@ impl Ledger {
         }
     }
 
-    pub fn load_snapshot(&self) -> LedgerSnapshot {
-        match self.read() {
-            Ok(stored) => LedgerSnapshot {
-                tasks: stored.tasks,
-                places: stored.places,
-            },
-            Err(_) => LedgerSnapshot::default(),
-        }
-    }
-
-    fn read(&self) -> Result<Stored, String> {
-        let bytes = match store::open_regular(&self.file)
-            .and_then(|file| store::read_capped(file, FILE_MAX))
-        {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Stored {
-                    pruned: None,
-                    version: 1,
-                    next: 1,
-                    tasks: vec![],
-                    pending_heads: Default::default(),
-                    places: Default::default(),
-                    hosted: Default::default(),
-                    owed: vec![],
-                    take_state: Default::default(),
-                    classic_migrated: true,
-                    defaults_v3_migrated: true,
-                });
-            }
-            Err(e) => return Err(format!("ledger.json: {e}")),
-        };
-        let mut stored: Stored =
-            serde_json::from_slice(&bytes).map_err(|e| format!("ledger.json: {e}"))?;
-        if stored.version != 1 && !(stored.version == 2 && !stored.take_state.is_empty()) {
-            return Err(format!(
-                "ledger.json has version {}, this build reads 1 or 2 with assignment receipts",
-                stored.version
-            ));
-        }
-        Self::migrate_departures(&mut stored);
-        if !stored.classic_migrated || !stored.defaults_v3_migrated {
-            // SF-5 / Phase 3 (O2-11): before the Phase 3 default flip, a place was stored only once
-            // the owner changed one of its rules; a place with default rules lived only in its tasks and hosted
-            // marks. Each is seeded with `way: "team"` and `seats: "ask"` once, and the next write keeps it.
-            let seen = stored.tasks.iter().map(|t| &t.place).chain(&stored.hosted);
-            for place in seen.cloned().collect::<Vec<_>>() {
-                stored.places.entry(place).or_insert_with(|| Place {
-                    way: "team".into(),
-                    seats: "ask".into(),
-                    ..Place::default()
-                });
-            }
-            stored.classic_migrated = true;
-            stored.defaults_v3_migrated = true;
-        }
-        Ok(stored)
-    }
-
-    fn migrate_departures(stored: &mut Stored) {
-        for task in &mut stored.tasks {
-            if task.closed.as_ref().is_some_and(|c| c.how == "dropped") {
-                task.departure = None;
-            } else if let Some(heads) = stored.pending_heads.remove(&task.id) {
-                for (path, tip) in heads {
-                    close::mark(task, &path, Some(tip));
-                }
-            }
-        }
-    }
-
-    /// Q6 upgrade migration: removes retired budget cap fields (`run_budget`, `day_budget`, `day`, `direction.budget`)
-    /// and clears `direction.stopped` when a running goal was halted solely by a budget cap (not past its stop time).
-    /// Returns the number of cap-stopped goals cleared; never resumes sessions or re-runs schedules.
-    pub fn retire_budget_caps(&self, now_ms: u64) -> Result<usize, String> {
-        let _one = CHANGE
-            .lock()
-            .map_err(|_| "ledger unavailable".to_string())?;
-        let bytes = match store::open_regular(&self.file)
-            .and_then(|file| store::read_capped(file, FILE_MAX))
-        {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-            Err(e) => return Err(format!("ledger.json: {e}")),
-        };
-        let mut raw: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|e| format!("ledger.json: {e}"))?;
-        if raw.get("version").and_then(|v| v.as_u64()) != Some(1) {
-            return Ok(0);
-        }
-        let (mut changed, mut cleared) = (false, 0usize);
-        if let Some(places) = raw.get_mut("places").and_then(|v| v.as_object_mut()) {
-            for place in places.values_mut().filter_map(|v| v.as_object_mut()) {
-                for key in ["run_budget", "day_budget", "day"] {
-                    changed |= place.remove(key).is_some();
-                }
-                let Some(dir) = place.get_mut("direction").and_then(|v| v.as_object_mut()) else {
-                    continue;
-                };
-                let Some(budget) = dir.remove("budget") else {
-                    continue;
-                };
-                changed = true;
-                let halted = budget.get("halted").and_then(|v| v.as_bool()) == Some(true);
-                let running = dir.get("started").and_then(|v| v.as_u64()).is_some()
-                    && dir.get("ended").is_none_or(|v| v.is_null());
-                let past_stop = dir
-                    .get("stop_at")
-                    .and_then(|v| v.as_u64())
-                    .is_some_and(|t| now_ms >= t);
-                if halted && running && !past_stop && dir.remove("stopped").is_some() {
-                    cleared += 1;
-                }
-            }
-        }
-        if changed {
-            self.ensure_pre_m2_backup()?;
-            let mut stored: Stored =
-                serde_json::from_value(raw).map_err(|e| format!("ledger.json: {e}"))?;
-            Self::migrate_departures(&mut stored);
-            let out = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
-            store::write_capped(&self.file, &out, FILE_MAX)?;
-        }
-        Ok(cleared)
-    }
-
     /// Ticket 1040 (Locate): the place moved; its tasks, its place record and the worktrees under it follow.
-    pub(crate) fn locate(&self, from: &Path, to: &Path) -> Result<(), String> {
+    /// With the task database it gives the way back, for a later step that fails.
+    pub(crate) fn locate(&self, from: &Path, to: &Path) -> Result<Option<WayBack>, String> {
+        match crate::database::of(self.home())? {
+            Some(db) => save::locate(self, db, from, to).map(Some),
+            None => self.move_paths(from, to).map(|()| None),
+        }
+    }
+    fn move_paths(&self, from: &Path, to: &Path) -> Result<(), String> {
         self.change(|stored| {
             let mut changed = false;
             let mut go = |p: &mut PathBuf| {
@@ -364,207 +219,8 @@ impl Ledger {
         })
     }
 
-    /// One-time atomic copy of an existing `ledger.json` to `ledger.json.pre-m2` before the first
-    /// write, so a rollback can recover the pre-M2 file intact (§5.3). Never overwrites an existing
-    /// `.pre-m2` backup.
-    fn ensure_pre_m2_backup(&self) -> Result<(), String> {
-        let backup = pre_m2_backup_path(&self.file);
-        if backup.symlink_metadata().is_ok() {
-            return Ok(());
-        }
-        let existing = match store::open_regular(&self.file)
-            .and_then(|file| store::read_capped(file, FILE_MAX))
-        {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(format!("ledger.json backup read: {e}")),
-        };
-        store::write_capped(&backup, &existing, FILE_MAX)
-    }
-
-    /// Runs `mutate` under an already-held `CHANGE` lock, persists when `changed` is true, and
-    /// appends any dropped lesson task ids into `dropped` for post-unlock cleanup.
-    fn persist_locked<M, T>(
-        &self,
-        dropped: &mut Vec<String>,
-        mutate: impl FnOnce(&mut Stored) -> Result<(M, bool), String>,
-        project: impl FnOnce(&Stored, M) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let mut stored = self.read()?;
-        let mut written = Ok(());
-        let home = self.file.parent().unwrap_or(Path::new(""));
-        let before: std::collections::HashMap<String, Task> = stored
-            .tasks
-            .iter()
-            .map(|t| (t.id.clone(), t.clone()))
-            .collect();
-        let stood = standings(&stored);
-        let (meta, changed) = mutate(&mut stored)?;
-        if changed {
-            dropped.extend(lessons::dropped(&before, &stored.tasks));
-            // A request that named its Lead before the change still brings its task to the present one.
-            for t in stored.tasks.iter_mut() {
-                if let Some(handed) = stored.places.get(&t.place).and_then(|p| p.handed.as_ref())
-                    && before.get(&t.id).is_none_or(|b| b.lead != t.lead)
-                    && t.lead.as_ref().is_some_and(|l| handed.from.contains(l))
-                    && handed.to.is_some()
-                {
-                    t.lead.clone_from(&handed.to);
-                }
-            }
-            finalize_tasks(&before, &mut stored.tasks);
-            let counted = results::mark(&before, &mut stored.tasks);
-            cap_owed(&mut stored.owed);
-            // The oldest closed tasks go first; an open task is never dropped.
-            // Non-code board manual items are excluded so they never evict closed code-task history.
-            let closed = stored
-                .tasks
-                .iter()
-                .filter(|t| t.closed.is_some() && !t.is_board_manual())
-                .count();
-            let mut over = closed.saturating_sub(CLOSED_KEPT);
-            let reopened = |t: &Task| {
-                t.closed.is_none() && before.get(&t.id).is_some_and(|b| b.closed.is_some())
-            };
-            let mut untrimmed =
-                (over > 0 || stored.pruned.is_some() || stored.tasks.iter().any(reopened))
-                    .then(|| stored.tasks.clone());
-            let dependencies: std::collections::HashSet<_> = stored
-                .tasks
-                .iter()
-                .filter(|t| t.closed.is_none())
-                .flat_map(|t| t.after.iter().cloned())
-                .collect();
-            stored.tasks.retain(|t| {
-                let drop = over > 0
-                    && t.departure.is_none()
-                    && t.closed.is_some()
-                    && !t.is_board_manual()
-                    && !dependencies.contains(&t.id);
-                over -= drop as usize;
-                !drop
-            });
-            // ORCH-2 Phase 2 / Phase 3: the markers go with the first place, task or hosted mark (SF-5: a task's
-            // place is a place too), so an empty file stays as it was written and no file this build wrote is
-            // migrated again.
-            let has_places =
-                !stored.places.is_empty() || !stored.tasks.is_empty() || !stored.hosted.is_empty();
-            stored.classic_migrated = has_places;
-            stored.defaults_v3_migrated = has_places;
-            // A v1 writer drops unknown fields. While any session can replay a take,
-            // make that writer refuse the file before it can forget the request.
-            stored.version = if stored.take_state.is_empty() { 1 } else { 2 };
-            // Never a file its own reader refuses: closed tasks go, oldest first (board-manual first), until it fits.
-            let mut bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
-            while bytes.len() as u64 > FILE_MAX {
-                untrimmed.get_or_insert_with(|| stored.tasks.clone());
-                if card::make_room(&mut stored.tasks) {
-                    bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
-                    continue;
-                }
-                // Never one that an open task waits for, or whose mark says that its work left the folder.
-                let gone = |t: &Task| {
-                    t.departure.is_none() && t.closed.is_some() && !dependencies.contains(&t.id)
-                };
-                let Some(at) = stored
-                    .tasks
-                    .iter()
-                    .position(|t| gone(t) && t.is_board_manual())
-                    .or_else(|| stored.tasks.iter().position(gone))
-                else {
-                    return Err("the ledger is full: close or drop tasks first".into());
-                };
-                stored.tasks.remove(at);
-                bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
-            }
-            self.ensure_pre_m2_backup()?;
-            if let Some(mut tasks) = untrimmed
-                && let Err(why) = archive::save(home, &mut tasks, &mut stored, reopened)
-            {
-                stored.tasks = tasks;
-                bytes = archive::untrimmed(&stored, why)?;
-            }
-            written = store::write_capped(&self.file, &bytes, FILE_MAX);
-            if written.is_ok() {
-                results::add(home, counted);
-            }
-            let now = standings(&stored);
-            let moved = |of: &&String| stood.get(*of) != now.get(*of);
-            self.raise(stood.keys().chain(now.keys()).filter(moved).cloned());
-        }
-        written.and_then(|()| project(&stored, meta))
-    }
-
     pub(crate) fn checkout_base(&self, place: &Path) -> Option<String> {
         round::in_checkout(place).then(|| head_of(place)).flatten()
-    }
-
-    /// Holds `CHANGE` across a compound operation (such as converting a road idea into a task)
-    /// and cleans up dropped lessons only after releasing `CHANGE`.
-    pub(crate) fn hold_locked<T>(
-        &self,
-        f: impl FnOnce(&mut LedgerLock<'_>) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let guard = CHANGE
-            .lock()
-            .map_err(|_| "ledger unavailable".to_string())?;
-        let mut lock = LedgerLock {
-            ledger: self,
-            _guard: guard,
-            dropped: vec![],
-        };
-        let out = f(&mut lock);
-        let dropped = std::mem::take(&mut lock.dropped);
-        drop(lock); // the notes lock is never taken under this one
-        let home = self.file.parent().unwrap_or(Path::new(""));
-        // Also after an error: it can come after the rename, and this reads what the file really holds.
-        lessons::drop_tasks(home, &dropped);
-        out
-    }
-
-    /// Reads, runs `mutate`, finalizes modified/added tasks (pre-write secret redaction, monotonic
-    /// `seq` bump, `OWED_MAX` cap) and persists atomically when `changed` is true, then computes
-    /// the return value via `project` against the finalized `Stored` state so callers never
-    /// observe stale `seq` or unredacted text.
-    fn change_then<M, T>(
-        &self,
-        mutate: impl FnOnce(&mut Stored) -> Result<(M, bool), String>,
-        project: impl FnOnce(&Stored, M) -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.hold_locked(|lock| lock.commit(mutate, project))
-    }
-}
-
-pub(crate) struct LedgerLock<'a> {
-    ledger: &'a Ledger,
-    _guard: std::sync::MutexGuard<'static, ()>,
-    dropped: Vec<String>,
-}
-
-impl LedgerLock<'_> {
-    pub(in crate::ledger) fn read(&self) -> Result<Stored, String> {
-        self.ledger.read()
-    }
-
-    fn commit<M, T>(
-        &mut self,
-        mutate: impl FnOnce(&mut Stored) -> Result<(M, bool), String>,
-        project: impl FnOnce(&Stored, M) -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.ledger
-            .persist_locked(&mut self.dropped, mutate, project)
-    }
-}
-
-impl Ledger {
-    /// Reads, runs `f`, and writes when `f` says something changed.
-    /// Do not clone a mutated `Task` into the return value inside `f` (redaction and `seq`
-    /// bumping run after `f`); use `change_then` when returning a `Task`.
-    fn change<T>(
-        &self,
-        f: impl FnOnce(&mut Stored) -> Result<(T, bool), String>,
-    ) -> Result<T, String> {
-        self.change_then(f, |_, out| Ok(out))
     }
 
     /// Applies item mutations and owed wakes in one atomic `ledger.json` write (K10).
@@ -703,15 +359,6 @@ impl Ledger {
 
     pub fn list(&self) -> Result<Vec<Task>, String> {
         Ok(self.read()?.tasks)
-    }
-
-    /// What this place decided; the defaults until the user changes one.
-    pub fn place(&self, place: &Path) -> Place {
-        self.try_place(place).unwrap_or_default()
-    }
-    /// Fail-closed place lookup (returns Err if ledger.json is unreadable/corrupt).
-    pub fn try_place(&self, place: &Path) -> Result<Place, String> {
-        Ok(self.read()?.places.get(place).cloned().unwrap_or_default())
     }
 
     /// The user's choice for a place: its way of working and/or what its seats may do without asking.
@@ -950,11 +597,9 @@ impl Ledger {
     }
 
     /// The open task that uses the worktree at `path`.
-    pub fn of_worktree(&self, path: &Path) -> Option<Task> {
-        let tasks = self.list().ok()?;
-        tasks
-            .into_iter()
-            .find(|t| t.closed.is_none() && t.worktrees.iter().any(|w| w == path))
+    pub fn of_worktree(&self, path: &Path) -> Result<Option<Task>, String> {
+        let on = |t: &Task| t.closed.is_none() && t.worktrees.iter().any(|w| w == path);
+        Ok(self.list()?.into_iter().find(on))
     }
 
     /// The open task this session is a seat of.
@@ -1030,7 +675,7 @@ impl Ledger {
         name: &str,
         now: u64,
     ) -> Result<Task, String> {
-        if let Some(task) = self.of_worktree(path) {
+        if let Some(task) = self.of_worktree(path)? {
             return Ok(task);
         }
         let (task, _) = self.make(place, Some(lead), name, &[], true, now)?;
@@ -1039,7 +684,7 @@ impl Ledger {
 
     /// Moves the worktree to this task, with the seats that sit in it. An unnamed task left with nothing is deleted.
     pub fn attach(&self, id: &str, path: &Path, now: u64) -> Result<Task, String> {
-        let proof = close::departure(self, path, None);
+        let proof = close::departure(self, path, None)?;
         self.change_then(
             |s| {
                 let to = s
@@ -1161,7 +806,7 @@ impl Ledger {
 
     /// The user took the worktree back from the lead: it is no task's any more.
     pub fn worktree_taken(&self, path: &Path, now: u64) -> Result<(), String> {
-        let proof = close::departure(self, path, None);
+        let proof = close::departure(self, path, None)?;
         self.change(|s| {
             let mut changed = false;
             for t in s.tasks.iter_mut().filter(|t| close::mergeable(t)) {
@@ -1184,14 +829,7 @@ impl Ledger {
 
     /// One writer per task, in any of its worktrees: refused while a seat that writes lives on this worktree's task.
     pub fn writer_free(&self, path: &Path, live: impl Fn(&str) -> bool) -> Result<(), String> {
-        let Some(task) = self.of_worktree(path) else {
-            return Ok(());
-        };
-        let waits = blockers(&task, &self.list()?);
-        if !waits.is_empty() {
-            return Err(not_started(&task, &waits));
-        }
-        one_writer(&task, &live)
+        self.snapshot()?.writer_free(path, &live)
     }
 
     /// Records a seat on the task of its worktree. Nothing happens for a folder no task uses.
@@ -1203,7 +841,7 @@ impl Ledger {
         now: u64,
         live: &dyn Fn(&str) -> bool,
     ) -> Result<Option<Task>, String> {
-        let Some(task) = self.of_worktree(path) else {
+        let Some(task) = self.of_worktree(path)? else {
             return Ok(None);
         };
         self.seat_on(&task.id, session, name, Some(path), now, live)
@@ -1550,7 +1188,8 @@ impl Ledger {
         if text.is_empty() {
             return Ok(false);
         }
-        let Some(task) = self.of_seat(session).or_else(|| self.of_worktree(cwd)) else {
+        let all = self.snapshot()?;
+        let Some(task) = all.of_seat(session).or_else(|| all.of_worktree(cwd)) else {
             return Ok(false);
         };
         self.change(|s| {
@@ -1579,6 +1218,10 @@ impl Ledger {
     /// Ticket 1095: keeps `text` as the brief of seat `session` of open task `id`. What the seat is sent: the package's
     /// block (in full) or the line that it is empty, then `text`, so `text` cannot pass for a package.
     pub fn brief(&self, id: &str, session: &str, text: &str, now: u64) -> Result<String, String> {
+        // No other change of the task comes between the check of the seat and the save of its brief.
+        together(self.home(), || self.brief_seat(id, session, text, now))
+    }
+    fn brief_seat(&self, id: &str, session: &str, text: &str, now: u64) -> Result<String, String> {
         let task = self
             .list()?
             .into_iter()
@@ -1962,6 +1605,8 @@ fn pre_m2_backup_path(file: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod card_tests;
+#[cfg(test)]
+mod database_tests;
 #[cfg(test)]
 mod item_ops_tests;
 #[cfg(test)]

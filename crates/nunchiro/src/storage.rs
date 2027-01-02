@@ -133,7 +133,7 @@ fn text(report: &Report) -> String {
         line(&mut out, state(of), &parts, !report.complete);
     }
     out.push_str(
-        "\nAge: since the last change; the newest file counts for all files of a session.\n\
+        "\nAge: since the last change; the newest file counts for all files of a known session, and each Antigravity file by itself.\n\
          Not known: files that do not belong to one session, or cannot be matched to one.\n\
          Not measured: the folder that Claude keeps for itself outside the data folder.\n\
          Nothing was deleted. Closed sessions are resumed from these folders.\n",

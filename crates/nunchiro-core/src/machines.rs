@@ -47,6 +47,7 @@ use std::{
     },
     time::{Duration, Instant, SystemTime},
 };
+pub(crate) use transport::ssh_limit;
 
 /// The highest permission a session this Mac starts on a paired machine may run with (T3 Code's access words). A
 /// ceiling: below `FullAccess` the core caps that Mac's own stored choice and never passes a skip or bypass flag.
@@ -270,33 +271,6 @@ fn remember(home: &Path, alias: &str) -> Result<(), String> {
 pub fn transport(home: &Path, alias: &str, request: Request) -> Response {
     send(home, alias, request, None)
 }
-/// The bound on one SSH request. Starts, switches, closes, and restarts have bounds past 6 s (`server::wait::reply_wait`),
-/// so killing the transport mid-way would leave remote work done while reporting failure. They get `reply_wait - 5 s`,
-/// leaving this core time to answer its own caller. Every other request keeps 6 s so a dead link never holds reads.
-pub(crate) fn ssh_limit(request: &Request) -> Duration {
-    const QUICK: Duration = Duration::from_secs(6);
-    const ANSWER: Duration = Duration::from_secs(5);
-    match request {
-        Request::Machine(
-            MachineReq::MachineStart { start, .. } | MachineReq::Admit { start, .. },
-        )
-        | Request::Session(SessionReq::StartAnyway { start }) => ssh_limit(start),
-        Request::Machine(MachineReq::Forwarded { request, .. }) => ssh_limit(request),
-        Request::Session(
-            SessionReq::Start { .. }
-            | SessionReq::SwitchModel { .. }
-            | SessionReq::Close { .. }
-            | SessionReq::SessionTidy { .. },
-        )
-        | Request::Machine(MachineReq::RemoteService { restart: true }) => {
-            crate::server::wait::reply_wait(request)
-                .saturating_sub(ANSWER)
-                .max(QUICK)
-        }
-        _ => QUICK,
-    }
-}
-
 #[derive(Debug)]
 enum SendError {
     Local(String),

@@ -176,6 +176,23 @@ pub fn arriving(home: &Path, source: &str, told: Told) -> Result<Arriving, Strin
     copies::own_folder(&folder)?;
     Arriving::begin(&folder.join(DATABASE), told)
 }
+/// The other Macs whose copies stand here: the name of each, and where its newest good copy would be looked for.
+pub fn sources(home: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let from = home.join(FROM);
+    let io = |e| said("the copies of other Macs cannot be listed", &e);
+    if !there(&from).map_err(io)? {
+        return Ok(vec![]);
+    }
+    let mut all = vec![];
+    for entry in fs::read_dir(from).map_err(io)? {
+        let entry = entry.map_err(io)?;
+        if let (true, Ok(name)) = (folder(&entry.path()), entry.file_name().into_string()) {
+            all.push((name, entry.path().join(DATABASE)));
+        }
+    }
+    all.sort();
+    Ok(all)
+}
 /// A state file that is lost or unreadable is no reason against a copy; one of a newer app is.
 fn uses_database(home: &Path) -> Result<bool, String> {
     let sees = |name| there(&home.join(name)).map_err(|e| said("the home cannot be read", &e));

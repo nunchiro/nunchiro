@@ -1,6 +1,7 @@
 //! Capture the road and live tasks together. Resolve older cards without holding locks.
 use super::{Card, GATE, Road, encode, file, idea_key, key, load, read, save, storage, store};
-use crate::ledger::{Ledger, LedgerLock, Task, archive};
+use crate::ledger::{Closed, Ledger, LedgerLock, Task, archive};
+use crate::machines::roads::{PeerCard, PeerEdge, PeerStage, hash};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -157,13 +158,7 @@ pub(in crate::ledger) fn operate_with_lead(
                 convert_idea(lock, ctx, old.as_deref(), &mut road, words, idea_id)?;
             (created, task, notify) = (Some(id), Some(tid), made);
         } else {
-            let tasks: BTreeMap<_, _> = lock
-                .read()?
-                .tasks
-                .into_iter()
-                .filter(|t| t.place == place)
-                .map(|t| (key(&t), t))
-                .collect();
+            let tasks = live(lock, place)?;
             match words {
                 ["show"] => {}
                 ["show", id] => detail = Some(road.find(id)?),
@@ -174,21 +169,13 @@ pub(in crate::ledger) fn operate_with_lead(
                     if let Err(e) = super::transfer::clear_notice(&path) {
                         eprintln!("road notice: {e}");
                     }
+                    notify = true;
                 }
             }
         }
-        let tasks: BTreeMap<_, _> = lock
-            .read()?
-            .tasks
-            .into_iter()
-            .filter(|t| t.place == place)
-            .map(|t| (key(&t), t))
-            .collect();
+        let tasks = live(lock, place)?;
         warnings.extend(super::locate_error(home, place, clean));
-        let stream = road
-            .cards()
-            .any(|c| c.id.starts_with('t') && !tasks.contains_key(&c.id))
-            .then(|| archive::snapshot(home));
+        let stream = older(home, &road, &tasks);
         Ok((
             View {
                 road,
@@ -271,55 +258,98 @@ fn load_history(
         .unwrap_or_default()
 }
 
-/// What another Mac may draw of this plan. Absent: no stages here. Reads only: a repair, and the warning that goes with
-/// it, belong to the owner's own read.
-pub(crate) fn share(home: &Path, place: &Path) -> Option<crate::machines::roads::Road> {
-    use crate::machines::roads::{Road, project};
-    match shared(home, place) {
-        Ok(plan) => plan
-            .map(|plan| project(&plan))
-            .filter(|stages| !stages.is_empty())
-            .map(|stages| Road::Stages { stages }),
-        Err(_) => Some(Road::Failed),
-    }
-}
-
-fn shared(home: &Path, place: &Path) -> Result<Option<Value>, String> {
+/// What another Mac may draw of this plan; none: no stages here. Every field that crosses is named here. Reads only: a
+/// repair, and the warning that goes with it, belong to the owner's own read.
+pub(crate) fn share(home: &Path, place: &Path) -> Result<Vec<PeerStage>, String> {
     let gate = GATE.lock().map_err(|_| "road unavailable")?;
     if super::road_project(home, place)? != place {
-        return Ok(None); // a worktree: the road is its project's
+        return Ok(vec![]); // a worktree: the road is its project's
     }
-    let view = Ledger::open(home).hold_locked(|lock| {
+    let (road, live, stream) = Ledger::open(home).hold_locked(|lock| {
         // Something of this plan is kept, so no active file means that it was lost.
         let (_, road) =
             load(&file(home, place))?.ok_or("road missing, retry for automatic recovery")?;
-        let tasks: BTreeMap<_, _> = lock
-            .read()?
-            .tasks
-            .into_iter()
-            .filter(|t| t.place == place)
-            .map(|t| (key(&t), t))
-            .collect();
-        let stream = road
-            .cards()
-            .any(|c| c.id.starts_with('t') && !tasks.contains_key(&c.id))
-            .then(|| archive::snapshot(home));
-        Ok(View {
-            road,
-            tasks,
-            detail: None,
-            warnings: vec![],
-            stream,
-            created: None,
-            task: None,
-        })
+        let live = live(lock, place)?;
+        let stream = older(home, &road, &live);
+        Ok((road, live, stream))
     })?;
     drop(gate);
-    let plan = view.show();
-    // The only warning left is a failed task archive: its cards would say "unknown".
-    match plan["repair_error"].as_str() {
-        Some(e) => Err(e.into()),
-        None => Ok(Some(plan)),
+    let mut failed = vec![];
+    let history = load_history(stream, &road, &live, &mut failed);
+    if let Some(e) = failed.pop() {
+        return Err(e); // its cards would say "unknown"
+    }
+    let tasks: Vec<_> = live.values().collect();
+    let here = |id: &str| road.cards().any(|c| c.id == id);
+    let card = |c: &Card| {
+        let t = live.get(&c.id);
+        let old = history.get(&c.id);
+        let close = t.map_or_else(
+            || old.and_then(|r| r.closed.as_ref()),
+            |t| t.closed.as_ref(),
+        );
+        let title = t.map(|t| &t.title).or(old.map(|r| &r.title));
+        PeerCard {
+            id: hash(&c.id),
+            title: title.unwrap_or(&c.title).clone(),
+            state: standing(c, t, close).into(),
+            not_now: c.not_now.is_some(),
+            parent: linked_card(c, t, &tasks)["parent"]
+                .as_str()
+                .filter(|p| here(p))
+                .map(hash),
+            edges: edges(c, t, &tasks)
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(id, _)| here(id))
+                .map(|(id, e)| {
+                    let edge = PeerEdge {
+                        needs: e["needs"] == true,
+                        after: e["after"] == true,
+                    };
+                    (hash(id), edge)
+                })
+                .collect(),
+        }
+    };
+    let stages = road.stages.iter().map(|s| PeerStage {
+        name: s.name.clone(),
+        kind: s.kind.clone(),
+        cards: s.cards.iter().map(card).collect(),
+    });
+    Ok(stages.collect())
+}
+
+fn live(lock: &LedgerLock<'_>, place: &Path) -> Result<BTreeMap<String, Task>, String> {
+    let tasks = lock.read()?.tasks.into_iter();
+    Ok(tasks
+        .filter(|t| t.place == place)
+        .map(|t| (key(&t), t))
+        .collect())
+}
+
+/// The archive, when a card names a task that left the ledger.
+fn older(
+    home: &Path,
+    road: &Road,
+    live: &BTreeMap<String, Task>,
+) -> Option<std::io::Result<archive::Stream>> {
+    road.cards()
+        .any(|c| c.id.starts_with('t') && !live.contains_key(&c.id))
+        .then(|| archive::snapshot(home))
+}
+
+fn standing<'a>(card: &Card, live: Option<&Task>, close: Option<&'a Closed>) -> &'a str {
+    match close {
+        Some(close) => match close.how.as_str() {
+            "done" | "merged" if close.open_work => "outstanding",
+            k @ ("done" | "merged" | "dropped" | "removed") => k,
+            _ => "unknown",
+        },
+        None if card.id.starts_with('i') => "idea",
+        None if live.is_some() => "open",
+        None => "unknown",
     }
 }
 
@@ -357,23 +387,14 @@ impl View {
                 if let Some((title, _)) = source {
                     card["title"] = json!(title);
                 }
-                let state = match source.and_then(|(_, close)| close.as_ref()) {
-                    Some(close) => {
-                        let state = match close.how.as_str() {
-                            "done" | "merged" if close.open_work => "outstanding",
-                            k @ ("done" | "merged" | "dropped" | "removed") => k,
-                            _ => "unknown",
-                        };
-                        if state != "unknown" {
-                            card["end"] = json!(state);
-                            card["ended_at"] = json!(close.at);
-                        }
-                        state
-                    }
-                    None if c.id.starts_with('i') => "idea",
-                    None if t.is_some() => "open",
-                    None => "unknown",
-                };
+                let close = source.and_then(|(_, close)| close.as_ref());
+                let state = standing(c, t, close);
+                if let Some(close) = close
+                    && state != "unknown"
+                {
+                    card["end"] = json!(state);
+                    card["ended_at"] = json!(close.at);
+                }
                 if matches!(state, "merged" | "done") {
                     landed += 1;
                     *counts.entry("landed").or_default() += 1;

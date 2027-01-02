@@ -630,7 +630,6 @@ impl Seen {
 
 /// Ticket 990 slice g: the ledger of this place changed; a reader asks for its tasks again.
 pub(crate) fn tasks(place: &Path) {
-    crate::machines::roads::touch();
     push(Event {
         kind: "tasks".into(),
         project: place.into(),

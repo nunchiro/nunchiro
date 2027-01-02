@@ -572,8 +572,10 @@ pub(crate) fn kept(home: &Path) -> Result<BTreeSet<String>, String> {
     dir.map(|entry| {
         let name = entry.map_err(|e| e.to_string())?.file_name();
         let name = name.to_string_lossy();
-        Ok(name.split('.').next().unwrap_or_default().to_owned())
+        let plan = name.strip_suffix(".json");
+        Ok(plan.map(|p| p.strip_suffix(".previous").unwrap_or(p).to_owned()))
     })
+    .filter_map(Result::transpose)
     .collect()
 }
 

@@ -1,9 +1,6 @@
-use super::roads::{Own, Road, Roads, merge, own, touch};
+use super::roads::{Old, Own, own, touch};
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Mutex,
-};
+use std::{collections::BTreeSet, sync::Mutex};
 
 fn plan(title: &str) -> Value {
     json!({"v":1,"stages":[
@@ -23,20 +20,16 @@ fn own_stages_cross_without_private_words_and_are_read_again_only_after_a_change
     let put = |text: &str| std::fs::write(&file, text).unwrap();
     let store = Mutex::new(Own::default());
     let ask = || {
-        own(
-            &store,
-            home,
-            BTreeSet::from([place.to_string(), "/other".into()]),
-        )
+        let places = BTreeSet::from([place.to_string(), "/other".into()]);
+        own(&store, home, Some(places))
     };
-    let road = || match ask() {
-        Roads::Present { mut projects } => projects.remove(&key),
-        other => panic!("{other:?}"),
+    let road = |key: &str| ask().projects.remove(key).map(|r| (r.old, r.stages));
+    let title = || {
+        let (old, stages) = road(&key).unwrap();
+        (old, stages[0].cards[0].title.clone())
     };
-    let title = || match road() {
-        Some(Road::Stages { stages }) => stages[0].cards[0].title.clone(),
-        other => format!("{other:?}"),
-    };
+    let good = |title: &str| (None, title.to_string());
+    let failed = |title: &str| (Some(Old::Failed), title.to_string());
 
     put(&plan("Plan").to_string());
     let sent = json!(ask());
@@ -58,39 +51,42 @@ fn own_stages_cross_without_private_words_and_are_read_again_only_after_a_change
 
     // No change was told, so the file is not read.
     put(&plan("Plan 2").to_string());
-    assert_eq!(title(), "Plan");
+    assert_eq!(title(), good("Plan"));
     touch();
-    assert_eq!(title(), "Plan 2");
+    assert_eq!(title(), good("Plan 2"));
 
-    // A damaged file is a failed read, it stays where it is for the owner's own read, and it is tried again.
+    // A damaged file keeps the last stages, it stays where it is for the owner's own read, and only it is tried again.
+    let other_key = crate::team::face::sha256_hex(b"/other");
+    let other = home.join("roads").join(format!("{other_key}.json"));
+    let put_other = |text: &str| std::fs::write(&other, plan(text).to_string()).unwrap();
+    put_other("Other");
     put("{");
     touch();
-    assert_eq!(road(), Some(Road::Failed));
+    assert_eq!(title(), failed("Plan 2"));
     assert!(file.exists());
+    put_other("Other 2");
     put(&plan("Plan 3").to_string());
-    assert_eq!(title(), "Plan 3");
+    assert_eq!(title(), good("Plan 3"));
+    assert_eq!(road(&other_key).unwrap().1[0].cards[0].title, "Other");
+    // What a repair set aside is no plan.
+    std::fs::rename(&other, other.with_extension("json.v1.x.aside")).unwrap();
+    touch();
+    assert_eq!(road(&other_key), None);
+
+    // A list of projects that is not complete takes no stages away, and the next list is read.
+    let part = own(&store, home, None);
+    assert_eq!((part.old, part.projects.len()), (Some(Old::Failed), 1));
+    assert_eq!((ask().old, title()), (None, good("Plan 3")));
 
     // Without the archive, the state of its closed task is not known.
     let archive = home.join("task-archive.jsonl");
     std::fs::create_dir(&archive).unwrap();
     touch();
-    assert_eq!(road(), Some(Road::Failed));
+    assert_eq!(title(), failed("Plan 3"));
     std::fs::remove_dir(&archive).unwrap();
-    assert_eq!(title(), "Plan 3");
+    assert_eq!(title(), good("Plan 3"));
 
     std::fs::remove_dir_all(home.join("roads")).unwrap();
     touch();
-    assert_eq!(road(), None);
-}
-
-#[test]
-fn stages_of_a_former_mac_behind_the_same_alias_are_dropped() {
-    let road = Road::Stages { stages: vec![] };
-    let projects = BTreeMap::from([("a".to_string(), road)]);
-    let held = merge(None, "first", Some(Roads::Present { projects }));
-    let kept = merge(held.as_ref(), "first", None).unwrap();
-    assert_eq!(kept.projects.len(), 1);
-    assert!(merge(held.as_ref(), "second", None).is_none());
-    let other = merge(held.as_ref(), "second", Some(Roads::Failed)).unwrap();
-    assert!(other.projects.is_empty());
+    assert_eq!(road(&key), None);
 }

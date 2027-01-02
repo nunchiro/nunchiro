@@ -101,7 +101,10 @@ pub(crate) fn token_equal(a: &[u8], b: &[u8]) -> bool {
 
 /// The registry lock is free again before the plans are read.
 fn peer_roads(home: &Path, s: Result<std::sync::MutexGuard<Sessions>, String>) -> Response {
-    let (own, places) = s.map(|s| (s.remote.own_roads.clone(), s.project_roots()))?;
+    let (own, places) = s.map(|s| {
+        let places = crate::sessions::machine_links::whole_project_list(&s);
+        (s.remote.own_roads.clone(), places)
+    })?;
     let roads = crate::machines::roads::own(&own, home, places);
     Ok(Reply::PeerRoads { roads })
 }

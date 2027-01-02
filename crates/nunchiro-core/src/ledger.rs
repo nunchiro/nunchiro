@@ -486,6 +486,7 @@ impl Ledger {
             }
             written = store::write_capped(&self.file, &bytes, FILE_MAX);
             if written.is_ok() {
+                crate::machines::roads::touch();
                 results::add(home, counted);
             }
             let now = standings(&stored);

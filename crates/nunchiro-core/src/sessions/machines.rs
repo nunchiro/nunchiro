@@ -405,6 +405,11 @@ impl Sessions {
         let reply = self.save_machines(&path, file, machines)?;
         if replace {
             super::remote_lead::machine_changed(self, &alias_key);
+            // The next connection can reach another Mac. What this one showed is not its.
+            self.remote.health.remove(&alias_key);
+            self.remote.decisions.remove(&alias_key);
+            self.remote.roads.remove(&alias_key);
+            crate::machines::projects::changed();
         }
         if host_changed {
             self.remote.transports.remove(&alias_key);
@@ -578,24 +583,7 @@ impl Sessions {
     fn forget_read_only(&mut self, key: &str) -> Response {
         let pin = crate::machines::share::known_hosts(&self.home, key);
         let _ = fs::remove_file(&pin);
-        if let Some(cancel) = self.remote.cancel.get(key) {
-            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-        self.remote.channels.remove(key);
-        self.remote.cache.remove(key);
-        self.remote.trees.remove(key);
-        self.remote.decisions.remove(key);
-        self.remote.roads.remove(key);
-        self.remote.unseen_starts.remove(key);
-        self.remote.answered.remove(key);
-        self.remote.health.remove(key);
-        self.remote.transports.remove(key);
-        super::remote_lead::machine_changed(self, key);
-        if self.remote.routes.invalidate_machine(key)
-            && let Err(e) = self.remote.routes.save(&self.home)
-        {
-            eprintln!("remote routes invalidation not saved: {e}");
-        }
+        super::machine_links::tear_down_channel(self, &self.home.clone(), key);
         let cleared = crate::ledger::Ledger::open(&self.home).clear_default_machine(key)?;
         crate::machines::meta::remove_machine(&self.home, key, cleared, crate::queue::now_ms())?;
         Ok(Reply::Ack)
@@ -682,24 +670,7 @@ impl Sessions {
             return Err(restore(e));
         }
         self.settings.machines = machines;
-        if let Some(cancel) = self.remote.cancel.get(alias) {
-            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-        self.remote.channels.remove(alias);
-        self.remote.cache.remove(alias);
-        self.remote.trees.remove(alias);
-        self.remote.decisions.remove(alias);
-        self.remote.roads.remove(alias);
-        self.remote.unseen_starts.remove(alias);
-        self.remote.answered.remove(alias);
-        self.remote.health.remove(alias);
-        self.remote.transports.remove(alias);
-        super::remote_lead::machine_changed(self, alias);
-        if self.remote.routes.invalidate_machine(alias)
-            && let Err(e) = self.remote.routes.save(&self.home)
-        {
-            eprintln!("remote routes invalidation not saved: {e}");
-        }
+        super::machine_links::tear_down_channel(self, &self.home.clone(), alias);
         let cleared = crate::ledger::Ledger::open(&self.home).clear_default_machine(alias)?;
         crate::machines::meta::remove_machine(&self.home, alias, cleared, crate::queue::now_ms())?;
         Ok(Reply::Ack)

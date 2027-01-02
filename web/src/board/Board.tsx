@@ -1191,6 +1191,7 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
           cell={(card, bucket) => {
             const place = placeOf(card);
             const cardRoad = !!planned || (!!card.project && !!allPlanned?.progressByProject.has(card.project));
+            const peer = !!place && !activePositions?.has(card); // of another Mac: no drag, and this Mac's stage filter is not for it
             const plain = planned ? !!road.plain : roads.plain;
             const session = sessions.find((s) => s.id === card.session_id);
             const own = (!place || place.live) && (
@@ -1218,10 +1219,10 @@ export function Board({ core, sessions, owner: ownerList = NO_OWNER, roots, pins
               <RoadCard
                 t={t}
                 place={place}
-                showStage={planned ? !road.stage : true}
+                showStage={planned && !peer ? !road.stage : true}
                 id={keyOf(card)}
                 open={detail === keyOf(card)}
-                draggable={(!!planned || cardRoad) && place.bucket !== 'done'}
+                draggable={!peer && (!!planned || cardRoad) && place.bucket !== 'done'}
                 dragging={roadDrag.draggingId === place.entry.card.id && roadDrag.draggingProject === card.project}
                 drop={drop}
                 onOpen={() => setDetail(keyOf(card))}

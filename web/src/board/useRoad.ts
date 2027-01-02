@@ -3,7 +3,7 @@ import type { CoreClient } from '../api';
 import { docT, rawError } from '../errors';
 import { machineCall } from '../machines/wire';
 import { push as pushUndo } from '../undo/store';
-import { CARD_CHANGED, expectRev, idle, linkPart, locate, notifyPlan, onPlanUpdated, onRoadChange, readPlan, recoverPlan, stepRev, undoPlace, useWriting, withWriteLock, WRITE_BUSY, writeCount, writePlan, writing, type Plan } from './road';
+import { CARD_CHANGED, expectRev, idle, linkPart, locate, notifyPlan, onPlanUpdated, readPlan, recoverPlan, stepRev, undoPlace, useWriting, withWriteLock, WRITE_BUSY, writeCount, writePlan, writing, type Plan } from './road';
 
 export type RoadLog = { at: number; text: string };
 /** `error`, `refused`: why the last read or the last step failed, in the core's words. `notice`: a drag refusal in plain words. `plain`: the cards show no relations. `log`: this window's own road edits. */
@@ -32,20 +32,25 @@ export function useRoad(core: CoreClient, project: string | null, root: RefObjec
 
   useEffect(() => {
     if (!project) return;
-    let live = true, pending = false;
-    const tick = async (back?: unknown) => {
-      if ((none.current && !back) || pending || paused.current || document.hidden || !root.current?.offsetParent) return;
-      pending = true;
+    let live = true, pending = false, due = false;
+    /** `all`: something changed or the user came back, so a plan can be here now. Stays due until a read succeeds. */
+    const tick = async (all?: unknown) => {
+      if (all) due = true;
+      if ((none.current && !due) || pending || paused.current || document.hidden || !root.current?.offsetParent) return;
+      const was = due;
+      (pending = true), (due = false);
       const at = writeCount();
       const next = await readPlan(core, project).then((plan) => ({ plan, error: undefined }), (e) => ({ error: rawError(e) }));
       pending = false;
-      if (!live || paused.current || at !== writeCount()) return;
+      const lost = paused.current || at !== writeCount();
+      if (was && (lost || 'error' in next && next.error !== undefined)) due = true;
+      if (!live || lost) return;
       // A failed read keeps the last plan, as the Board keeps its last cards. An equal plan keeps its objects: nothing is drawn again.
       set((old) => ('plan' in next && JSON.stringify(next.plan) === JSON.stringify(old.plan) ? { ...old, error: undefined } : { ...old, ...next }));
     };
     void tick();
     const timer = setInterval(() => void tick(), REFRESH_MS);
-    const off = onRoadChange(core, tick);
+    const off = core.onTasks(() => void tick(true));
     window.addEventListener('focus', tick);
     return () => {
       live = false;

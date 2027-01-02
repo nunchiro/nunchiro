@@ -156,7 +156,7 @@ pub struct Status {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<Vec<projects::TreeProject>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub roads: Option<roads::HeldRoads>,
+    pub roads: Option<roads::Roads>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -189,7 +189,8 @@ pub(crate) struct State {
     pub cache: BTreeMap<String, Vec<Session>>,
     pub trees: BTreeMap<String, Vec<projects::TreeProject>>,
     pub decisions: BTreeMap<String, Arc<projects::PeerDecisions>>,
-    pub roads: BTreeMap<String, Arc<roads::HeldRoads>>,
+    /// With the id of the Mac that sent them: an alias can name another one later.
+    pub roads: BTreeMap<String, (String, Arc<roads::Roads>)>,
     pub own_roads: Arc<std::sync::Mutex<roads::Own>>,
     pub refreshing: BTreeSet<String>,
     pub cancel: BTreeMap<String, Arc<AtomicBool>>,
@@ -636,11 +637,8 @@ fn is_forbidden_remote_request(request: &Request, allow_window_answer: bool) -> 
     is_local_only_machine_request(request)
         || matches!(
             request,
-            Request::Machine(
-                MachineReq::Remote { .. }
-                    | MachineReq::Forwarded { .. }
-                    | MachineReq::MachineStatus { .. }
-            ) | Request::Session(SessionReq::Hook { .. })
+            Request::Machine(MachineReq::Remote { .. } | MachineReq::Forwarded { .. })
+                | Request::Session(SessionReq::Hook { .. })
         )
         || (matches!(request, Request::Approval(ApprovalReq::WindowAnswer { .. }))
             && !allow_window_answer)
@@ -1266,7 +1264,7 @@ pub(crate) fn status(
                     health,
                     updating_access,
                 )?;
-                (status.tree, status.roads) = tree.for_owner(&status.projects);
+                (status.tree, status.roads) = tree.for_owner(&status.projects, &status.folders);
                 Ok(status)
             },
         )

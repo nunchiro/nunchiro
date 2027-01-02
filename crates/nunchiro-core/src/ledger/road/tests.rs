@@ -1316,13 +1316,33 @@ fn road_retires_old_roadmap_reads_writes_and_keeps_roadless_unchanged() {
 }
 
 #[test]
-fn road_save_is_read_again_for_a_linked_mac() {
+fn each_save_and_repair_is_read_again_for_a_linked_mac() {
     use crate::machines::roads::{Own, own};
-    let tmp = tempfile::tempdir().unwrap();
+    let (tmp, l, path) = tracked(false);
+    let home = tmp.path();
     let store = std::sync::Mutex::new(Own::default());
-    let ask = || json!(own(&store, tmp.path(), BTreeSet::from(["/p".into()])));
-    assert_eq!(ask()["projects"], json!({}));
-    let path = file(tmp.path(), Path::new("/p"));
-    save(&path, None, &parse(&sample()).unwrap()).unwrap();
-    assert_eq!(ask()["projects"].as_object().unwrap().len(), 1);
+    let words = || {
+        let roads = own(
+            &store,
+            home,
+            Some(BTreeSet::from([home.to_str().unwrap().into()])),
+        );
+        json!(roads).to_string()
+    };
+    let first = words();
+    assert!(first.contains(r#""state":"open""#), "{first}");
+    // A save of the ledger that tells no reader, as a move of a manual card does.
+    l.change(|s| {
+        s.tasks[0].title = "Renamed".into();
+        Ok(((), true))
+    })
+    .unwrap();
+    assert!(words().contains("Renamed"));
+    let (bytes, mut road) = load(&path).unwrap().unwrap();
+    road.stages[0].name = "Later name".into();
+    save(&path, Some(&bytes), &road).unwrap();
+    assert!(words().contains("Later name"));
+    fs::remove_file(&path).unwrap();
+    run(home, home, &["show"]).unwrap();
+    assert!(!words().contains("Later name"));
 }

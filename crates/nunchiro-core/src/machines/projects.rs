@@ -193,13 +193,13 @@ pub(super) fn validate(rows: &mut Vec<TreeProject>) {
 
 pub(super) struct Cached {
     rows: Option<Vec<TreeProject>>,
-    roads: Option<Arc<super::roads::HeldRoads>>,
+    roads: Option<Arc<super::roads::Roads>>,
     folders: BTreeSet<PathBuf>,
 }
 
 pub(super) fn cached(state: &super::State, alias: &str) -> Cached {
     let rows = state.trees.get(alias).cloned();
-    let roads = state.roads.get(alias).cloned();
+    let roads = state.roads.get(alias).map(|(_, roads)| roads.clone());
     let folders = state
         .cache
         .get(alias)
@@ -220,11 +220,13 @@ impl Cached {
     pub(super) fn for_owner(
         mut self,
         links: &BTreeMap<PathBuf, PathBuf>,
-    ) -> (Option<Vec<TreeProject>>, Option<super::roads::HeldRoads>) {
+        notes: &BTreeMap<PathBuf, super::policy::FolderNote>,
+    ) -> (Option<Vec<TreeProject>>, Option<super::roads::Roads>) {
         let known: BTreeMap<_, _> = self
             .folders
             .iter()
             .chain(links.values())
+            .chain(notes.values().filter_map(|n| n.path.as_ref())) // the links of a read-only Mac
             .filter_map(|p| p.to_str())
             .map(|p| (key(p), p))
             .collect();

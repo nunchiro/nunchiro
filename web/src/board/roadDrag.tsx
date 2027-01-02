@@ -141,7 +141,8 @@ function laneProject(el: HTMLElement | null): string | null {
   const col = el?.closest<HTMLElement>('.wcol[data-lane], .wlane[data-project]');
   if (!col) return null;
   if (col.dataset.project) return col.dataset.project;
-  return col.dataset.lane?.startsWith('p:') ? col.dataset.lane.slice(2) : null;
+  const lane = col.dataset.lane;
+  return lane?.startsWith('p:') ? lane.slice(2) : lane?.startsWith('peer:') ? lane : null;
 }
 
 function hitAt(root: HTMLElement, x: number, y: number, d: DragItem, road: DragRoad): RoadDrop | null {

@@ -902,11 +902,17 @@ fn accept_peer(
         .get(alias)
         .is_none_or(|h| h.machine.id == id)
         && learn_peer(s, alias, &id);
+    // Stages of another Mac that was behind this alias go, also when this one may not show its own yet.
     let held = s.remote.roads.get(alias);
-    let roads = super::roads::merge(held, &id, roads);
-    if allowed && held != roads.as_ref() {
-        match roads {
-            Some(roads) => s.remote.roads.insert(alias.into(), roads),
+    let last = held.filter(|(machine, _)| *machine == id);
+    let next = if allowed {
+        super::roads::merge(last.map(|(_, r)| r.as_ref()), roads).map(|r| (id.clone(), Arc::new(r)))
+    } else {
+        last.cloned()
+    };
+    if held != next.as_ref() {
+        match next {
+            Some(next) => s.remote.roads.insert(alias.into(), next),
             None => s.remote.roads.remove(alias),
         };
         super::projects::changed();

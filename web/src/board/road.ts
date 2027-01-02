@@ -37,8 +37,10 @@ export const isRoadUnsupported = (core: CoreClient) => unsupported.get(core) ===
 export function readPlan(core: CoreClient, project: string, accept = ['show']): Promise<Plan | null> {
   if (core.scopeMachine || isRoadUnsupported(core)) return Promise.resolve(null);
   const show = accept.length === 1 && accept[0] === 'show';
+  const opened = core.opened;
+  const asked = `${opened} ${project}`; // an answer belongs to the connection that was asked
   if (show) {
-    const existing = inflight.get(core)?.get(project);
+    const existing = inflight.get(core)?.get(asked);
     if (existing) return existing;
   }
   const run = (async () => {
@@ -48,7 +50,7 @@ export function readPlan(core: CoreClient, project: string, accept = ['show']): 
       plan = JSON.parse(reply.text);
     } catch (e) {
       const older = hasRefusalCode(e, 'unsupported_operation');
-      if (older) unsupported.set(core, core.opened);
+      if (older) unsupported.set(core, opened);
       if (older || hasRefusalCode(e, 'project_not_registered')) return null;
       throw e;
     }
@@ -60,9 +62,9 @@ export function readPlan(core: CoreClient, project: string, accept = ['show']): 
   if (!show) return run;
   const map = inflight.get(core) ?? (inflight.set(core, new Map()), inflight.get(core)!);
   const tracked = run.finally(() => {
-    if (map.get(project) === tracked) map.delete(project);
+    if (map.get(asked) === tracked) map.delete(asked);
   });
-  map.set(project, tracked);
+  map.set(asked, tracked);
   return tracked;
 }
 
@@ -87,16 +89,6 @@ export async function idle() {
   while (running) await running.catch(() => {});
 }
 export const useWriting = () => useSyncExternalStore(watch, writing);
-
-/** The core told of a changed task, or the window connected again (`back`: a core that had no plan may have one now). */
-export function onRoadChange(core: CoreClient, read: (back: boolean) => unknown) {
-  let seen = core.opened;
-  return core.onTasks(() => {
-    const back = seen !== core.opened;
-    seen = core.opened;
-    void read(back);
-  });
-}
 
 type PlanListener = (core: CoreClient, project: string, plan: Plan) => void;
 const planListeners = new Set<PlanListener>();

@@ -72,6 +72,7 @@ pub fn is_local_only_machine_request(request: &Request) -> bool {
                 | MachineReq::MachineShare
                 | MachineReq::MachineTrust { .. }
                 | MachineReq::PeerRoads
+                | MachineReq::MachineStatus { .. }
         )
     )
 }

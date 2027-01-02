@@ -5,7 +5,7 @@ import { machineCall } from '../machines/wire';
 import { push as pushUndo } from '../undo/store';
 import { missionLanes } from './Missions';
 import { keyOf, type Card, type Filters, type Snapshot } from './model';
-import { CARD_CHANGED, counts, expectRev, idle, isRoadUnsupported, linkPart, locate, notifyPlan, onPlanUpdated, onRoadChange, planId, readPlan, recoverPlan, roadCards, stepRev, undoPlace, useWriting, withWriteLock, WRITE_BUSY, writeCount, writePlan, writing, type Placement, type Plan, type Relation } from './road';
+import { CARD_CHANGED, counts, expectRev, idle, isRoadUnsupported, linkPart, locate, notifyPlan, onPlanUpdated, planId, readPlan, recoverPlan, roadCards, stepRev, undoPlace, useWriting, withWriteLock, WRITE_BUSY, writeCount, writePlan, writing, type Placement, type Plan, type Relation } from './road';
 import { lanes as laneList, type Lane } from './tasks';
 import type { Road, RoadLog } from './useRoad';
 import type { WatchLanes } from './views';
@@ -57,7 +57,7 @@ export function useRoads(core: CoreClient, projects: readonly string[], root: Re
   useEffect(() => {
     const list = listKey ? listKey.split('\n') : [];
     if (!active || !list.length) return;
-    let live = true, pending = false;
+    let live = true, pending = false, due = false;
     const apply = (results: { project: string; plan?: Plan | null; error?: string }[]) => {
       setPlans((old) => {
         let changed = false;
@@ -90,14 +90,17 @@ export function useRoads(core: CoreClient, projects: readonly string[], root: Re
         (plan) => ({ project, plan }),
         (e) => ({ project, error: rawError(e) }),
       );
-    const tick = async (back?: unknown) => {
+    /** `all`: something changed or the user came back, so an empty project can have a plan now. Stays due until a read succeeds. */
+    const tick = async (all?: unknown) => {
+      if (all) due = true;
       if (pending || paused.current || document.hidden || !root.current?.offsetParent || isRoadUnsupported(core)) return;
       const targets = list.filter((p) => {
         const plan = plansRef.current.get(p);
-        return back || plan === undefined || plan?.stages.length;
+        return due || plan === undefined || plan?.stages.length;
       });
       if (!targets.length) return;
-      pending = true;
+      const was = due;
+      (pending = true), (due = false);
       const at = writeCount();
       const got: { project: string; plan?: Plan | null; error?: string }[] = [];
       // Probe the first project alone so an older core stops after one request.
@@ -106,12 +109,14 @@ export function useRoads(core: CoreClient, projects: readonly string[], root: Re
         got.push(...(await Promise.all(targets.slice(i, i + CHUNK).map(readOne))));
       }
       pending = false;
-      if (!live || paused.current || at !== writeCount()) return;
+      const lost = paused.current || at !== writeCount();
+      if (was && (lost || got.some((r) => r.error !== undefined))) due = true;
+      if (!live || lost) return;
       apply(got);
     };
     void tick();
     const timer = setInterval(() => void tick(), REFRESH_MS);
-    const off = onRoadChange(core, tick);
+    const off = core.onTasks(() => void tick(true));
     window.addEventListener('focus', tick);
     return () => {
       live = false;

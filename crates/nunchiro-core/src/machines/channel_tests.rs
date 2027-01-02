@@ -433,7 +433,7 @@ fn an_unlinked_machine_leaves_nothing_of_it_in_this_window() {
     with_peer(|registry, home, stop, mut frame| {
         frame["decisions"] =
             serde_json::json!({"asks": [], "owner_decisions": [], "board_decisions": []});
-        frame["roads"] = serde_json::json!({"state": "present", "projects": {}});
+        frame["roads"] = serde_json::json!({"projects": {}});
         accept(registry, "studio", stop, frame.to_string().as_bytes());
         assert!(
             registry
@@ -465,7 +465,7 @@ fn peer_roads_keep_the_last_good_stages_and_only_a_good_read_empties_them() {
     with_peer(|registry, home, stop, mut frame| {
         let (a, b) = ("a".repeat(64), "b".repeat(64));
         let good = |title: &str| {
-            serde_json::json!({"state":"stages","stages":[{"name":"One","kind":"unheard","cards":[
+            serde_json::json!({"stages":[{"name":"One","kind":"unheard","cards":[
                 {"id":a,"title":title,"state":"odd","parent":b,"edges":{"c":{"needs":true}}}]}]})
         };
         let mut push = |roads: Option<serde_json::Value>, id: &str| {
@@ -478,7 +478,7 @@ fn peer_roads_keep_the_last_good_stages_and_only_a_good_read_empties_them() {
             let reply = super::super::status(registry, home, None, false).unwrap();
             serde_json::to_value(reply).unwrap()["machines"][0]["roads"].clone()
         };
-        let present = |road| serde_json::json!({"state":"present","projects":{&b: road}});
+        let present = |road| serde_json::json!({"projects":{&b: road}});
         assert!(push(None, "peer-id").is_null());
         let first = push(Some(present(good("Plan\u{202e}"))), "peer-id");
         assert!(first.get("old").is_none());
@@ -489,23 +489,28 @@ fn peer_roads_keep_the_last_good_stages_and_only_a_good_read_empties_them() {
         let card = serde_json::json!({"id":a,"title":"Plan","state":"unknown"});
         assert_eq!(road["stages"][0]["cards"][0], card);
 
-        let twice =
-            serde_json::json!({"state":"stages","stages":[{"name":"One","cards":[card, card]}]});
+        let twice = serde_json::json!({"stages":[{"name":"One","cards":[card, card]}]});
+        let half = serde_json::json!({"projects":{"no key": good("Plan")}});
         for (roads, whole, one) in [
             (
-                Some(serde_json::json!({"state":"too_large"})),
+                Some(serde_json::json!({"old":"too_large","projects":{}})),
                 "too_large",
                 "",
             ),
-            (Some(serde_json::json!({"state":"failed"})), "failed", ""),
             (
-                Some(serde_json::json!({"state":"later version"})),
+                Some(serde_json::json!({"old":"failed","projects":{}})),
                 "failed",
                 "",
             ),
+            (
+                Some(serde_json::json!({"old":"later version","projects":{}})),
+                "failed",
+                "",
+            ),
+            (Some(half), "failed", ""),
             (None, "unsupported", ""),
             (
-                Some(present(serde_json::json!({"state":"failed"}))),
+                Some(present(serde_json::json!({"old":"failed","stages":[]}))),
                 "",
                 "failed",
             ),
@@ -525,11 +530,64 @@ fn peer_roads_keep_the_last_good_stages_and_only_a_good_read_empties_them() {
             again["projects"][&b]["stages"][0]["cards"][0]["title"],
             "New"
         );
-        let empty = push(
-            Some(serde_json::json!({"state":"present","projects":{}})),
-            "peer-id",
-        );
-        assert_eq!(empty, serde_json::json!({"projects":{}}));
+        let none = serde_json::json!({"projects":{}});
+        assert_eq!(push(Some(none.clone()), "peer-id"), none);
+        // Another Mac behind the same alias never shows the stages of the first one.
+        push(Some(present(good("First"))), "peer-id");
+        assert!(push(None, "second-id").is_null());
+    });
+}
+
+#[test]
+fn a_read_only_link_names_the_project_of_its_folder() {
+    use super::super::{policy::FolderNote, projects};
+    with_peer(|registry, _, stop, mut frame| {
+        let key = crate::team::face::sha256_hex(b"/far/shop");
+        frame["roads"] =
+            serde_json::json!({"projects":{&key:{"stages":[{"name":"One","cards":[]}]}}});
+        accept(registry, "studio", stop, frame.to_string().as_bytes());
+        let note: FolderNote =
+            serde_json::from_value(serde_json::json!({"path":"/far/shop"})).unwrap();
+        let notes = BTreeMap::from([(PathBuf::from("/shop"), note)]);
+        let held = projects::cached(&registry.lock().unwrap().remote, "studio");
+        let (_, roads) = held.for_owner(&BTreeMap::new(), &notes);
+        assert!(roads.unwrap().projects.contains_key("/far/shop"));
+    });
+}
+
+#[test]
+fn a_new_address_clears_what_the_old_one_showed() {
+    with_peer(|registry, _, stop, mut frame| {
+        let add = |host: &str, replace| {
+            let add = Request::Machine(MachineReq::AddMachine {
+                alias: "mini".into(),
+                host: host.into(),
+                user: None,
+                port: None,
+                replace,
+            });
+            registry.lock().unwrap().handle(add).unwrap();
+        };
+        add("first.local", false);
+        let mut channel = Channel::new(2);
+        channel.state = ChannelState::Up;
+        let channels = |s: &mut Sessions| s.remote.channels.insert("mini".into(), channel);
+        channels(&mut registry.lock().unwrap());
+        frame["decisions"] =
+            serde_json::json!({"asks": [], "owner_decisions": [], "board_decisions": []});
+        frame["roads"] = serde_json::json!({"projects": {}});
+        accept(registry, "mini", stop, frame.to_string().as_bytes());
+        let held = || {
+            let s = registry.lock().unwrap();
+            let r = &s.remote;
+            (
+                r.decisions.contains_key("mini"),
+                r.roads.contains_key("mini"),
+            )
+        };
+        assert_eq!(held(), (true, true));
+        add("second.local", true);
+        assert_eq!(held(), (false, false));
     });
 }
 

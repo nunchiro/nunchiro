@@ -2,34 +2,61 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CoreClient } from '../src/api';
-import { isRoadUnsupported, onRoadChange, readPlan } from '../src/board/road';
+import { isRoadUnsupported, readPlan } from '../src/board/road';
+import { peerRoads } from '../src/board/peerRoads';
+import { fleetFrom, type StatusReply } from '../src/machines/fleet';
 import { Core, expect, REPO, test } from './fixtures';
 import { busyShell, openBoard, overlay } from './fixtures/board/coord';
 
 const h = (c: string) => c.repeat(64);
 const shots = path.join(REPO, '.scratch/shots');
 
-test('a core that had no plans is asked again after a reconnect, and so is every reader', async () => {
+test('a core that had no plans is asked again after a reconnect', async () => {
   let asked = 0;
   let answer: () => unknown = () => { throw new Error('unsupported_operation: unknown task operation'); };
   const core = CoreClient.forRequests(async () => (asked++, answer()));
   expect(await readPlan(core, '/p')).toBeNull();
   expect(await readPlan(core, '/p')).toBeNull();
   expect([asked, isRoadUnsupported(core)]).toEqual([1, true]);
-  const told: boolean[] = [];
-  const off = onRoadChange(core, (back) => told.push(back));
-  const tell = () => (core as unknown as { tasks: Set<() => void> }).tasks.forEach((f) => f());
-  tell();
   core.opened++;
-  tell();
-  off();
-  tell();
-  expect(told).toEqual([false, true]);
+  // The answer of the old connection comes after the new one opened: it says nothing about the new core.
+  const late = readPlan(core, '/p');
+  core.opened++;
   answer = () => ({ text: JSON.stringify({ stages: [] }) });
-  expect(await readPlan(core, '/p')).toEqual({ stages: [] });
+  const now = readPlan(core, '/p');
+  expect([await late, await now, isRoadUnsupported(core)]).toEqual([null, { stages: [] }, false]);
   // An older core says the same without a code.
   const older = CoreClient.forRequests(async () => { throw new Error('choose a registered project'); });
   expect(await readPlan(older, '/p')).toBeNull();
+});
+
+test('the linked folder decides the project: a read-only link counts, and the same path of another project does not', () => {
+  const stages = [{ name: 'One', cards: [] }];
+  const note = (p: string, source = 'owner') => ({ path: p, state: 'ok', source, checked_at_ms: 0 });
+  const machines = fleetFrom({ machines: [
+    { machine: 'a', projects: { '/shop': '/orchard' }, roads: { projects: { '/orchard': { stages }, '/shop': { stages } } } },
+    { machine: 'b', access: 'read-only', folders: { '/shop': note('/far'), '/barn': note('/left', 'excluded') }, roads: { projects: { '/far': { stages }, '/left': { stages } } } },
+  ] } as unknown as StatusReply).machines;
+  const of = (only: string | null) => peerRoads(machines, ['/shop', '/barn'], only, (p) => p).map((r) => r.id);
+  expect(of('/shop')).toEqual(['a:/orchard', 'b:/far']);
+  expect(of('/barn')).toEqual([]);
+  expect(of(null)).toEqual(['a:/orchard', 'a:/shop', 'b:/far', 'b:/left']);
+});
+
+test('a first stage that another window makes shows, also when the pointer rested on the Board then', async ({ app, core }) => {
+  const [orchard, barn] = [core.project('orchard'), core.project('barn')];
+  for (const p of [orchard, barn]) busyShell(core, p, 'Loose work');
+  const road = (p: string, ...a: string[]) => core.cli('task', 'road', '--project', p, '--json', ...a);
+  road(orchard, 'stage', 'add', 'Harvest');
+  await app.addInitScript(() => localStorage.removeItem('nunchiro.test.board-mode'));
+  const board = await openBoard(app, core);
+  const stop = (name: string) => board.locator(`.road-lane-stops button[data-stage="${name}"]`);
+  await expect(stop('Harvest')).toBeVisible();
+  await board.locator('.wcol').first().hover();
+  road(barn, 'stage', 'add', 'Roof');
+  await app.waitForTimeout(1000); // the event came and was held back
+  await app.mouse.move(0, 0);
+  await expect(stop('Roof')).toBeVisible({ timeout: 15_000 });
 });
 
 test('stages of linked Macs: an own lane, the state of the last read, and no way to change a card', async ({ app, core }) => {
@@ -72,6 +99,15 @@ test('stages of linked Macs: an own lane, the state of the last read, and no way
   await expect(board.getByText('Buy a goat')).toHaveCount(0);
   await board.getByRole('button', { name: 'Not now 1' }).click();
   await expect(board.getByRole('button', { name: 'Buy a goat' })).toBeVisible();
+  const dropOnGoat = async () => {
+    const pears = board.locator('.road-card').filter({ hasText: 'Pick pears' });
+    await expect(pears).toHaveAttribute('data-draggable', 'true');
+    await pears.hover();
+    await app.mouse.down();
+    await board.locator('.road-card').filter({ hasText: 'Buy a goat' }).hover({ force: true });
+    await app.mouse.up();
+  };
+  await dropOnGoat();
   const detail = board.getByRole('complementary', { name: 'Card detail' });
   for (const title of ['Plant plums', 'Buy a goat']) {
     await board.getByRole('button', { name: title, exact: true }).click();
@@ -95,6 +131,14 @@ test('stages of linked Macs: an own lane, the state of the last read, and no way
   await expect(board.getByText('Plant plums')).toBeVisible();
   await expect(board.getByText('Fix tiles')).toHaveCount(0);
   await expect(board.locator('.road-macs')).toHaveCount(0);
+  await expect(plum).not.toHaveAttribute('data-draggable', 'true');
+  // This Mac's stage filter is not for the cards of the other Mac.
+  await board.locator('.road-stop[data-stage="Harvest"]').click();
+  await expect(plum).toContainText('Spring');
+  await board.locator('.road-stop[data-stage="Harvest"]').click();
+  const later = board.getByRole('button', { name: /^Not now \d/ });
+  if ((await later.getAttribute('aria-pressed')) !== 'true') await later.click();
+  await dropOnGoat();
   await app.screenshot({ path: path.join(shots, 'peer-road-one.png'), animations: 'disabled' });
   expect(writes).toEqual([]);
 });

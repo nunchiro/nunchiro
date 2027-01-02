@@ -23,7 +23,7 @@ const FILES: [&str; 11] = [
     "browser-devices.json",
     TOKENS,
 ];
-/// The task database by how its names begin: the file with its log, its lock, its copies and those that were kept, the files
+/// The task database by how its names begin, first what holds its content: the file with its log, its lock, its copies and those that were kept, the files
 /// that say whether it counts, and what keeps an older app out.
 pub(crate) const DATABASE: [&str; 3] = ["nunchiro.db", "store.", "core.v2."];
 const COPIES: &str = "nunchiro.db.copies/";

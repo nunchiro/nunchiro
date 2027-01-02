@@ -598,7 +598,7 @@ fn lowered(t: &Tree, how: Lower, mode: CanonicalMode) -> String {
     let named = matches!(how, Lower::Start | Lower::LinkedStart);
     let start = StartSession {
         kind: AgentKind::Acp,
-        permission_mode: named.then_some(mode),
+        permission_mode: named.then_some(crate::api::StartMode::Picked { picked: mode }),
         ..claude_start(&t.project, &["fake"])
     };
     let launch = t.core().launch(start);

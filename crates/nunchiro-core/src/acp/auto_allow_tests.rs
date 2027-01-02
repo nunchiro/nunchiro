@@ -1543,7 +1543,7 @@ fn run_terminal_case(
         effort: None,
         resume: None,
         account: None,
-        permission_mode: cfg.mode,
+        permission_mode: cfg.mode.map(Into::into),
     };
     let launch = core.launch(start).owner_start().prepare().unwrap();
     let sess = core.start(&launch).unwrap();

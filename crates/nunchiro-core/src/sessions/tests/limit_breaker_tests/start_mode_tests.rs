@@ -835,7 +835,7 @@ fn a_mode_that_an_agent_names_with_a_resume_stays_below_its_own() {
         (None, vec!["--dangerously-skip-permissions"]),
     ] {
         let start = StartSession {
-            permission_mode: mode,
+            permission_mode: mode.map(Into::into),
             ..t.again(&own, &args)
         };
         let started = t.start(Some(&asks), start, |_| ());
@@ -1896,7 +1896,7 @@ fn a_mode_named_for_a_resume_only_lowers_it() {
             t.was("old", Some(old));
             t.stores(kind, setting);
             let start = StartSession {
-                permission_mode: Some(named),
+                permission_mode: Some(named.into()),
                 ..t.talk(kind)
             };
             let launch = t.core().launch(start).owner_start().prepare().unwrap();

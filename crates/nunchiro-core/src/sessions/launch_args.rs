@@ -354,6 +354,27 @@ pub(super) fn without_mode_words(kind: AgentKind, args: &[String]) -> Vec<String
     left
 }
 
+/// Whether `word` makes the agent go on in an earlier conversation. A value that only looks like one counts too.
+pub(super) fn continues_word(kind: AgentKind, word: &str) -> bool {
+    let name = word.split('=').next().unwrap_or_default();
+    let long = [
+        "--continue",
+        "--resume",
+        "--fork-session",
+        "--from-pr",
+        "--session-id",
+    ];
+    match kind {
+        AgentKind::Codex => matches!(word, "resume" | "fork"),
+        // The short ones also stand together with others (`-pc`) or with their value (`-rID`).
+        AgentKind::Claude => {
+            let short = word.starts_with('-') && !word.starts_with("--");
+            long.contains(&name) || short && word.contains(['c', 'r'])
+        }
+        _ => false,
+    }
+}
+
 /// `args` up to a prompt behind `--`. Codex never takes `--` as a value; Claude may, right behind an option: then all of
 /// them.
 pub(super) fn before_prompt(kind: AgentKind, args: &[String]) -> &[String] {

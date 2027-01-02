@@ -37,7 +37,34 @@ pub struct StartSession {
     /// fresh-session switch without passing raw CLI flags in `args`). Core builds the CLI flags in
     /// `Launch::permission`, records `ran_mode`, enforces ceilings, and keeps Codex hooks intact.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission_mode: Option<CanonicalMode>,
+    pub permission_mode: Option<StartMode>,
+}
+
+/// The permission mode of a start. On the wire a bare name is a mode that the window keeps from another session: the
+/// stored choice limits it. `{"picked": name}` is the user's own pick for this start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged, deny_unknown_fields)]
+pub enum StartMode {
+    Kept(CanonicalMode),
+    Picked { picked: CanonicalMode },
+}
+
+impl StartMode {
+    pub const fn mode(self) -> CanonicalMode {
+        match self {
+            Self::Kept(mode) | Self::Picked { picked: mode } => mode,
+        }
+    }
+    pub const fn is_picked(self) -> bool {
+        matches!(self, Self::Picked { .. })
+    }
+}
+
+impl From<CanonicalMode> for StartMode {
+    fn from(mode: CanonicalMode) -> Self {
+        Self::Kept(mode)
+    }
 }
 
 impl StartSession {

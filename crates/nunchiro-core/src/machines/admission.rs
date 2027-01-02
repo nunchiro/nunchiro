@@ -276,7 +276,7 @@ pub(crate) fn mode_from_start(start: &StartSession) -> super::place::PermissionM
     } else {
         PermissionMode::Manual
     };
-    let typed_mode = match start.permission_mode {
+    let typed_mode = match start.permission_mode.map(crate::api::StartMode::mode) {
         Some(CanonicalMode::FullAccess) => PermissionMode::FullAccess,
         Some(CanonicalMode::Auto) => PermissionMode::Auto,
         Some(CanonicalMode::AcceptEdits) => PermissionMode::AcceptEdits,

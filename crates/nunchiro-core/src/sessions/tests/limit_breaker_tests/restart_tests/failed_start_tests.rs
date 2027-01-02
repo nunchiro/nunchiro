@@ -228,7 +228,7 @@ fn a_first_start_with_a_limit_that_finds_no_agent_leaves_no_session() {
         .map(|args| claude_start(&t.project, args))
         .collect();
     starts.push(StartSession {
-        permission_mode: Some(CanonicalMode::Manual),
+        permission_mode: Some(CanonicalMode::Manual.into()),
         ..claude_start(&t.project, &[])
     });
     let mut acp = fake_acp(&t);

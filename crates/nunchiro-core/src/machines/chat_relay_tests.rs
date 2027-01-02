@@ -272,7 +272,7 @@ fn remote_start_with_typed_permission_mode_refuses_older_protocol_peer() {
     };
     let typed_start = Request::Session(SessionReq::Start {
         session: StartSession {
-            permission_mode: Some(CanonicalMode::Manual),
+            permission_mode: Some(CanonicalMode::Manual.into()),
             ..StartSession::empty(AgentKind::Codex, PathBuf::from("/srv/proj"))
         },
         folder: None,

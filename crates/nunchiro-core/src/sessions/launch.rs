@@ -478,13 +478,12 @@ impl Launch {
             if self.start.kind == AgentKind::Shell {
                 return Err("operation not granted".into());
             }
-            if self.read_only && self.start.permission_mode != Some(crate::api::CanonicalMode::Plan)
-            {
+            if self.read_only && self.named_mode() != Some(crate::api::CanonicalMode::Plan) {
                 return Err("read-only session cannot use writable sandbox flags".into());
             }
         }
         if !self.allow_full_access() {
-            if self.start.permission_mode == Some(crate::api::CanonicalMode::FullAccess) {
+            if self.named_mode() == Some(crate::api::CanonicalMode::FullAccess) {
                 return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
             }
             if crate::caps::names_bypass(&self.start.args).is_some()
@@ -1241,7 +1240,7 @@ impl Launch {
             .features
             .get(crate::agent_permission::FEATURE_KEY);
         let mut choice = crate::agent_permission::stored_acp_choice(stored, acp_agent);
-        if let Some(requested) = self.start.permission_mode {
+        if let Some(requested) = self.named_mode() {
             let req = crate::caps::canonical::to_choice(requested);
             choice = if self.names_new_mode() {
                 super::launch_plan::permission(self, req)
@@ -1287,7 +1286,7 @@ impl Launch {
             && self.allow_full_access();
         self.permission = crate::agent_permission::acp_launch_args(choice, &[], supports_skip);
         let plan = Some(crate::api::CanonicalMode::Plan);
-        self.ran_mode = if choice == PermissionChoice::Ask && self.start.permission_mode == plan {
+        self.ran_mode = if choice == PermissionChoice::Ask && self.named_mode() == plan {
             plan.map(crate::api::CanonicalMode::as_str) // a choice has no Plan
         } else {
             crate::agent_permission::acp_mode_name(choice)
@@ -1295,16 +1294,23 @@ impl Launch {
         .map(String::from);
         Ok(())
     }
-    /// Whether the user names a mode for a new conversation on this Mac. The setting is its start value then, no limit.
-    /// It stays one for a start from another Mac, and for words of the agent, which can continue an earlier conversation.
+    fn named_mode(&self) -> Option<crate::api::CanonicalMode> {
+        self.start.permission_mode.map(crate::api::StartMode::mode)
+    }
+    /// Whether the user picked a mode for a new conversation on this Mac. The setting is its start value then, no limit.
+    /// It stays one for a start from another Mac, for a mode that the window only keeps, and for words of the agent,
+    /// typed or saved, which can continue an earlier conversation. A Lead takes other words (`starts_lead`).
     fn names_new_mode(&self) -> bool {
-        let name = usize::from(self.start.kind == AgentKind::Acp);
-        let mut words = self.start.args.iter().skip(name);
+        let (kind, lead) = (self.start.kind, self.limit.starts_lead);
+        let typed = self.start.args.iter().skip((kind == AgentKind::Acp).into());
         (self.owner || self.owner_terminal)
             && self.machine.is_none()
-            && self.start.permission_mode.is_some()
             && self.start.resume.is_none()
-            && (self.limit.starts_lead || words.all(|word| word.starts_with("--nunchiro-")))
+            && (self.start.permission_mode).is_some_and(crate::api::StartMode::is_picked)
+            && typed.chain(&self.approved_args).all(|word| match lead {
+                true => !continues_word(kind, word),
+                false => word.starts_with("--nunchiro-"),
+            })
     }
     /// The permission of an owner's start (ticket 362), or of a start another Mac's owner sent (`machine_start`): the
     /// stored choice at Full access, else capped by the machine's access (`agent_permission::capped_args`). Approved
@@ -1366,7 +1372,7 @@ impl Launch {
             choice = crate::agent_permission::capped_choice(cap, choice);
         }
         let user = [&self.approved_args[..], &self.start.args[..]].concat();
-        if !side && let Some(requested) = self.start.permission_mode {
+        if !side && let Some(requested) = self.named_mode() {
             return self.apply_typed_permission(requested, choice, &user, limits);
         }
         if let Some(access) = self.capped() {

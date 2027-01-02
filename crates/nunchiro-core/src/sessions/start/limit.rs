@@ -7,7 +7,7 @@ use crate::agent_permission::{ALLOW_SKIP, ClaudeLimits, START_IN_SKIP};
 use crate::api::{
     AgentKind, Lineage,
     PermissionChoice::{self, Ask, Auto, FullAccess},
-    Session, SessionState,
+    Session, SessionState, StartMode,
 };
 use crate::caps::{Reach, WebReach, meet, rank, start_choice::start_choice};
 use crate::home_lock::Mode;
@@ -549,7 +549,7 @@ impl Launch {
         // These have a mode of their own, and refuse a picked one that does not fit.
         let own = home || self.read_only || self.no_mcp && kind == AgentKind::Codex;
         if own || self.start.resume.is_some() {
-            self.start.permission_mode = picked;
+            self.start.permission_mode = picked.map(|picked| StartMode::Picked { picked });
             return self;
         }
         let allow = super::super::settings::allow_full_access(settings, &self.home);
@@ -563,7 +563,7 @@ impl Launch {
             .args
             .split_off(before_prompt(kind, &self.start.args).len());
         self.start.args = [without_mode_words(kind, &self.start.args), prompt].concat();
-        self.start.permission_mode = picked.or(first);
+        self.start.permission_mode = picked.or(first).map(|picked| StartMode::Picked { picked });
         self.limit.starts_lead = true;
         self
     }
@@ -625,7 +625,7 @@ impl Launch {
         let setting = (!home).then(|| self.setting(sessions));
         let previous = old.map(|(mode, _)| mode);
         let previous = previous.into_iter().chain(held.ran).reduce(meet);
-        let wish = wish.map(crate::caps::canonical::to_choice);
+        let wish = wish.map(|wish| crate::caps::canonical::to_choice(wish.mode()));
         let limits = [previous, link, setting, wish].into_iter().flatten();
         // The chat names an earlier mode only when it is known: nothing is lower than Ask.
         let told = old.is_none_or(|(_, told)| told) && !held.guessed;

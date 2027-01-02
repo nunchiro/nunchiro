@@ -64,7 +64,7 @@ fn a_vaulted_start_takes_no_named_mode_above_manual() {
             .into_iter()
             .collect();
         launch.start.resume = None;
-        launch.start.permission_mode = Some(Auto);
+        launch.start.permission_mode = Some(crate::api::StartMode::Picked { picked: Auto });
         (launch.owner, launch.no_mcp, launch.read_only) = (true, false, false);
         launch.apply_permission(Default::default()).unwrap();
         let ran = crate::caps::ran_choice(launch.ran_mode.as_deref());

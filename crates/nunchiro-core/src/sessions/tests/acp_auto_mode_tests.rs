@@ -273,7 +273,7 @@ fn begins(
         model: None,
         effort: None,
         resume: None,
-        permission_mode: asked,
+        permission_mode: asked.map(Into::into),
     });
     let launch = match link {
         Some(_) => launch.on_machine(link),

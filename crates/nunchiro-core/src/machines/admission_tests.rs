@@ -1278,7 +1278,7 @@ fn admission_mode_from_start_and_ceiling_honor_typed_permission_mode() {
 
     let mk = |mode: Option<CanonicalMode>, args: &[&str]| StartSession {
         args: args.iter().map(|s| (*s).to_string()).collect(),
-        permission_mode: mode,
+        permission_mode: mode.map(Into::into),
         ..dummy_start(PathBuf::from("/tmp/proj"), AgentKind::Codex)
     };
 
@@ -1319,7 +1319,7 @@ fn admission_mode_from_start_and_ceiling_honor_typed_permission_mode() {
     );
     let claude_raw_accept = StartSession {
         args: vec!["--permission-mode".into(), "acceptEdits".into()],
-        permission_mode: Some(CanonicalMode::Manual),
+        permission_mode: Some(CanonicalMode::Manual.into()),
         ..dummy_start(PathBuf::from("/tmp/proj"), AgentKind::Claude)
     };
     assert_eq!(

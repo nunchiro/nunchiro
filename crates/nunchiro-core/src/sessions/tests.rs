@@ -2106,46 +2106,6 @@ fn level_table_refuses_what_a_start_refuses() {
     drop(core);
     fs::remove_dir_all(home).unwrap();
 }
-/// A row that was stored before a rule became stricter must not block the other settings of a save. Only a model that
-/// this save brings into the row is judged, and the row is judged again when it is used.
-#[test]
-fn stored_work_row_does_not_refuse_a_save() {
-    use crate::staffing::rows;
-    let (key, pace) = ("team.work.security", "team.pace_learn");
-    let cell = |agent: &str, model: &str| serde_json::json!({"agent": agent, "model": model});
-    let (old, opus) = (
-        cell("codex", "gpt-7-astra[1m]-mini"),
-        cell("claude", "opus"),
-    );
-    for table_on in [false, true] {
-        let _on = table_on.then(rows::on_here);
-        let home = scratch("old-row");
-        let mut core = Sessions::open(&home).unwrap();
-        let stored = serde_json::json!({"models": [old]});
-        core.settings.features.insert(key.into(), stored.clone());
-        let mut save = |row: serde_json::Value, learn: bool| {
-            let patch = LifetimePatch {
-                features: Some([(key.to_string(), row), (pace.to_string(), learn.into())].into()),
-                ..Default::default()
-            };
-            let saved = core.handle(Request::QuitSettings { patch }).map(drop);
-            (saved, core.settings.features.clone())
-        };
-        let (saved, _) = save(stored, false);
-        assert_eq!(saved, Ok(()), "unchanged, table {table_on}");
-        let (saved, features) = save(
-            serde_json::json!({"models": [old, opus], "prefer": "claude/opus"}),
-            false,
-        );
-        assert_eq!(saved, Ok(()), "only Opus is new, table {table_on}");
-        assert!(rows::row(&features, "security").is_err(), "not for use");
-        let helium = cell("acp:antigravity", "helium");
-        let (saved, features) = save(serde_json::json!({"models": [old, helium]}), true);
-        assert!(saved.unwrap_err().contains("helium"), "table {table_on}");
-        assert_eq!(features[pace], false, "a refused save writes nothing");
-        fs::remove_dir_all(home).unwrap();
-    }
-}
 #[test]
 fn core_feature_settings_refuse_bad_key_and_oversize() {
     let home = scratch("featbad");

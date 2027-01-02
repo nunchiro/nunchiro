@@ -506,6 +506,34 @@ pub(super) fn source_permission_ceiling(
     start_ceiling(sessions, all, id, None)
 }
 
+/// Lowers `cap` to the modes that the words of this start name.
+fn limit_of_words(
+    entry: &Entry,
+    stated: Option<PermissionChoice>,
+    mut cap: PermissionChoice,
+) -> PermissionChoice {
+    if let Some(choice) = stated {
+        cap = clamp_permission_choice(cap, choice);
+    }
+    // Codex shows no mode: `start_mode` is what the words of this start name, also after a new start of the core.
+    if entry.meta.kind == AgentKind::Codex
+        && let Some(start) = (entry.meta.start_mode).filter(|mode| *mode != PermissionChoice::Own)
+    {
+        cap = clamp_permission_choice(cap, start);
+    }
+    if let (None, Some(args)) = (entry.observer.mode, &entry.launch) {
+        // Only a named footer establishes dontAsk. Keep the typed limits beside it.
+        let mut words = super::launch::before_prompt(entry.meta.kind, args).to_vec();
+        if entry.meta.kind == AgentKind::Claude {
+            crate::caps::strip_bypass(&mut words, PermissionChoice::Auto);
+        }
+        if let Some(typed) = crate::caps::stated_mode(entry.meta.kind, &[&words]) {
+            cap = clamp_permission_choice(cap, typed);
+        }
+    }
+    cap
+}
+
 fn start_ceiling(
     sessions: &Sessions,
     all: &[crate::ledger::Task],
@@ -573,25 +601,7 @@ fn start_ceiling(
     if entry.bypass_disabled {
         cap = clamp_permission_choice(cap, PermissionChoice::Auto);
     }
-    if let Some(choice) = stated {
-        cap = clamp_permission_choice(cap, choice);
-    }
-    // Codex shows no mode: `start_mode` is what the words of this start name, also after a new start of the core.
-    if entry.meta.kind == AgentKind::Codex
-        && let Some(start) = (entry.meta.start_mode).filter(|mode| *mode != PermissionChoice::Own)
-    {
-        cap = clamp_permission_choice(cap, start);
-    }
-    if let (None, Some(args)) = (entry.observer.mode, &entry.launch) {
-        // Only a named footer establishes dontAsk. Keep the typed limits beside it.
-        let mut words = super::launch::before_prompt(entry.meta.kind, args).to_vec();
-        if entry.meta.kind == AgentKind::Claude {
-            crate::caps::strip_bypass(&mut words, PermissionChoice::Auto);
-        }
-        if let Some(typed) = crate::caps::stated_mode(entry.meta.kind, &[&words]) {
-            cap = clamp_permission_choice(cap, typed);
-        }
-    }
+    cap = limit_of_words(entry, stated, cap);
     if let Some(strict) = entry
         .acp
         .as_ref()

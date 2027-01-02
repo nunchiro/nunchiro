@@ -399,7 +399,7 @@ fn plan_handoff_target(
     .1;
     match target {
         Ok(existing_id) => {
-            super::handoff::check_existing_authority(sessions, &all, from, &existing_id)?;
+            super::handoff::check_running_target(sessions, &all, from, &existing_id)?;
             if let Some(task) = &writer_task {
                 let replacing = from_live.then_some(from);
                 super::handoff::precheck_handoff_existing(
@@ -461,7 +461,7 @@ fn finish_non_item_handoff(
     let ran = target.is_ok();
     let target = match (target, prepared) {
         (Ok(id), _) => {
-            super::handoff::check_existing_authority(sessions, all, from, &id)?;
+            super::handoff::check_running_target(sessions, all, from, &id)?;
             id
         }
         // The prepared launch must match both the start shape and the source's full authority snapshot.

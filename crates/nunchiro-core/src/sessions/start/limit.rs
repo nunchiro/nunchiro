@@ -383,7 +383,7 @@ fn lead_was_in(sessions: &Sessions, start: &StartSession) -> Option<CanonicalMod
 }
 
 /// The last mode of `row`. Plan counts as Ask, so only the recorded name tells it.
-fn named_last(sessions: &Sessions, row: &Session) -> Option<CanonicalMode> {
+pub(in crate::sessions) fn named_last(sessions: &Sessions, row: &Session) -> Option<CanonicalMode> {
     use crate::caps::canonical::{from_choice, from_native, to_choice};
     let last = sessions.last_mode(&row.id)?;
     let ran = (row.ran_mode.as_deref()).and_then(|name| from_native(row.kind, name));
@@ -762,7 +762,11 @@ impl Launch {
         let (start, held) = (&self.start, &self.limit);
         let giver = held.after.as_deref().and_then(|id| sessions.entry_meta(id));
         let giver = giver.filter(|m| !held.starts_lead && !continues(start, m));
-        let old = rows(sessions).filter(|m| ruled && continues(start, m));
+        // As in `ran_in`: a run that left the conversation does not count, nor does an ACP run of another project.
+        let old = rows(sessions).filter(|m| {
+            let here = m.kind != AgentKind::Acp || m.project == self.project;
+            ruled && here && continues(start, m) && m.agent_session_id == start.resume
+        });
         let old = old.max_by_key(|m| m.started_at);
         let plan = |m| named_last(sessions, m) == Some(CanonicalMode::Plan);
         !self.home_lock && (ruled && held.ran_plan || giver.into_iter().chain(old).any(plan))

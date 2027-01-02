@@ -1147,6 +1147,28 @@ pub(super) fn check_next_authority(
     }
 }
 
+/// The same for a hand-off to a session that runs. A Codex session that may write does more than a chat in Plan, which
+/// counts as Ask in `check_mode`. Its sandbox is fixed at its start, so the hand-off is refused.
+pub(super) fn check_running_target(
+    sessions: &Sessions,
+    all: &[crate::ledger::Task],
+    from: &str,
+    existing: &str,
+) -> Result<(), String> {
+    let plans = |id: &str| {
+        let row = sessions.entry_meta(id);
+        row.and_then(|m| super::start::limit::named_last(sessions, m))
+            == Some(crate::api::CanonicalMode::Plan)
+    };
+    let codex = (sessions.entry_meta(existing)).is_some_and(|m| m.kind == AgentKind::Codex);
+    if codex && plans(from) && !plans(existing) && !source_is_read_only(sessions, all, existing) {
+        return Err(
+            "caps_escalation_denied: target session has broader permissions than the source".into(),
+        );
+    }
+    check_existing_authority(sessions, all, from, existing)
+}
+
 /// Ensures an existing live target session does not hold broader authority than `from`.
 pub(super) fn check_existing_authority(
     sessions: &Sessions,
@@ -1244,7 +1266,7 @@ pub(super) fn precheck_handoff_existing(
                 .into(),
         );
     }
-    check_existing_authority(sessions, all, from, existing)?;
+    check_running_target(sessions, all, from, existing)?;
     // K4 checkout exclusivity for the existing target (using cached keys; never spawns git under lock).
     if !target_entry.meta.home_lock
         && !crate::home_lock::in_home(&sessions.home, &target_entry.meta.cwd)

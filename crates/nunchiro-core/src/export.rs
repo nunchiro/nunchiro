@@ -616,20 +616,8 @@ fn carried(rel: &str) -> bool {
 
 /// The core's own lock, held while the files land, so no core starts on the half-written home.
 fn lock(home: &Path) -> Result<fs::File, String> {
-    use std::os::fd::AsRawFd;
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(home.join("core.lock"))
-        .map_err(|e| format!("core.lock: {e}"))?;
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err("a core runs on this home: stop it, then import".into());
-    }
-    Ok(lock)
+    crate::database::lock(home)?
+        .map_err(|_| "a core runs on this home: stop it, then import".into())
 }
 
 #[cfg(test)]

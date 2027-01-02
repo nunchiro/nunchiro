@@ -657,7 +657,10 @@ fn a_restart_cannot_use_another_turn_as_proof_of_a_scheduled_send() {
             result: None,
             reason: None,
         },
-        Some("send-1".into()),
+        Some(proof::SendProof {
+            id: "send-1".into(),
+            start: None,
+        }),
     );
     let mut restarted = Schedules::load(&dir);
     assert!(restarted.mark_unproved_on_start());
@@ -719,7 +722,10 @@ fn the_last_run_is_recorded_and_follows_its_session() {
             result: None,
             reason: None,
         },
-        Some("send-1".into()),
+        Some(proof::SendProof {
+            id: "send-1".into(),
+            start: None,
+        }),
     );
     let get = |all: &Schedules, id: &str| {
         all.list()

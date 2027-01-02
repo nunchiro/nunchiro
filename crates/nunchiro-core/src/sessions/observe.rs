@@ -53,61 +53,23 @@ fn with_early_ends(
     changes
 }
 
-/// The log's baseline is set at Enter, not when a message joined the queue.
+/// A queued row has no turn yet. Once accepted, its own baseline survives the next delivery.
 fn schedule_turn(
     home: &Path,
     entry: Option<&Entry>,
-    send: &str,
+    send: &crate::schedule::SendProof,
     seq: u64,
 ) -> crate::schedule::Turn {
     use crate::schedule::Turn;
-    let Some(entry) = entry else {
-        return Turn::Unknown;
-    };
-    if entry.meta.send_queue.iter().any(|row| row.id == send) {
-        return Turn::Queued;
-    }
-    let Some(row) = entry
-        .meta
-        .send_log
-        .iter()
-        .find(|row| row.id == send && row.status == "delivered")
-    else {
-        return Turn::Unknown;
-    };
-    let live = entry.agent_live();
-    let incarnation = deliver::incarnation_of(entry);
-    if live
-        && !entry.delivery.inflight.as_ref().is_some_and(|f| {
-            f.send_id.as_deref() == Some(send)
-                && f.completion_seq == row.completion_seq
-                && f.incarnation == incarnation
-        })
-    {
-        return Turn::Unknown;
-    }
-    if deliver::has_contract(home, send) {
-        return Turn::Queued;
-    }
-    if seq <= row.completion_seq && live {
-        return Turn::Submitted;
-    }
-    let delivered = crate::record::read(home)
-        .sends
-        .into_iter()
-        .rev()
-        .find(|r| {
-            r.send_id == send
-                && r.session == entry.meta.id
-                && (!live || r.incarnation == incarnation)
-        })
-        .is_some_and(|r| r.outcome == "delivered" && r.state.as_deref() == Some("submitted"));
-    if !delivered {
-        Turn::Unknown
-    } else if seq > row.completion_seq {
-        Turn::Finished
-    } else {
-        Turn::Submitted
+    match send.start {
+        Some(start) if seq > start => Turn::Finished,
+        Some(_) => Turn::Submitted,
+        None if entry.is_some_and(|e| e.meta.send_queue.iter().any(|row| row.id == send.id))
+            || deliver::has_contract(home, &send.id) =>
+        {
+            Turn::Queued
+        }
+        None => Turn::Unknown,
     }
 }
 

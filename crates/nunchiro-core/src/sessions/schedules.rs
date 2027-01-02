@@ -546,6 +546,23 @@ impl Sessions {
     /// Ticket 993: a scheduled run started this session or sent its task to it (`Session::schedule`). The session
     /// already runs, so a failed save is logged; the next save writes it.
     /// The run is the one that fired at `fire_ms`: marked again after its start, it is still that one run.
+    /// A prompt that arrived before the schedule bound its send. Only this late bind needs a receipt lookup.
+    pub(crate) fn scheduled_prompt_start(&self, seat: Option<&str>, id: &str) -> Option<u64> {
+        let seat = seat?;
+        let entry = self.entries.get(seat)?;
+        let row = entry
+            .meta
+            .send_log
+            .iter()
+            .find(|s| s.id == id && s.status == "delivered")?;
+        let taken = entry.meta.kind == AgentKind::Acp
+            || !deliver::has_contract(&self.home, id)
+                && crate::record::read(&self.home).sends.iter().any(|s| {
+                    s.send_id == id && s.session == seat && s.state.as_deref() == Some("submitted")
+                });
+        taken.then_some(row.completion_seq)
+    }
+
     pub(crate) fn scheduled_run(&mut self, id: &str, schedule: &str, fire_ms: u64) {
         super::hands_steer::begin_run(self, id, Some(fire_ms));
         super::hands_steer::steered(self, id, crate::hands::steer::Steer::Schedule);

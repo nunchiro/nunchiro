@@ -7,7 +7,13 @@ pub const END_UNKNOWN: &str = "end unknown";
 impl Last {
     pub(super) fn open(&self) -> bool {
         matches!(self.result, None | Some(Outcome::NeedsYou))
+            && self.reason.as_deref() != Some(END_UNKNOWN)
     }
+}
+
+pub(crate) struct SendProof {
+    pub id: String,
+    pub start: Option<u64>,
 }
 
 pub(crate) enum Turn {
@@ -22,9 +28,9 @@ impl Schedules {
     pub(crate) fn mark_unproved_on_start(&mut self) -> bool {
         let needs_mark = |e: &super::Entry| {
             e.run.task.is_some()
-                && e.last.as_ref().is_some_and(|l| {
-                    l.session.is_some() && l.open() && l.reason.as_deref() != Some(END_UNKNOWN)
-                })
+                && e.last
+                    .as_ref()
+                    .is_some_and(|l| l.session.is_some() && l.open())
         };
         if !self.entries.iter().flatten().any(needs_mark) {
             return false;
@@ -39,6 +45,13 @@ impl Schedules {
             Ok(())
         })
         .is_ok()
+    }
+
+    /// A later delivery can replace the seat's in-flight row before the next observer pass.
+    pub(crate) fn submitted(&mut self, send: &str, seq: u64) {
+        if let Some(proof) = self.sends.values_mut().find(|p| p.id == send) {
+            proof.start.get_or_insert(seq);
+        }
     }
 
     /// A delivery or a cancellation can change the result without changing the seat's state.
@@ -60,7 +73,7 @@ impl Schedules {
         session: &str,
         before: Option<&str>,
         state: &str,
-        proof: impl Fn(&str) -> Turn,
+        proof: impl Fn(&SendProof) -> Turn,
     ) -> Vec<String> {
         let mut changes = Vec::new();
         for entry in self.entries.iter().flatten() {
@@ -70,26 +83,21 @@ impl Schedules {
             }
             let turn = match self.sends.get(&entry.id) {
                 Some(send) => proof(send),
-                None if entry.run.task.is_none() && last.reason.as_deref() != Some(END_UNKNOWN) => {
-                    Turn::Submitted
-                }
+                None if entry.run.task.is_none() => Turn::Submitted,
                 None => Turn::Unknown,
             };
+            let ended = matches!(state, "failed" | "exited" | "lost" | "ended");
             let (result, reason) = match turn {
                 Turn::Finished => (Some(Outcome::Finished), None),
-                Turn::Unknown => (None, Some(END_UNKNOWN)),
-                Turn::Queued
-                    if matches!(state, "failed" | "exited" | "lost" | "ended")
-                        || (state == "waiting" && before == Some("working")) =>
-                {
-                    (None, Some(END_UNKNOWN))
-                }
-                Turn::Queued => continue,
-                Turn::Submitted => match state {
+                Turn::Unknown if !ended => (None, Some(END_UNKNOWN)),
+                Turn::Queued if !ended => continue,
+                _ => match state {
                     "working" => (None, None),
                     "question" | "permission" => (Some(Outcome::NeedsYou), None),
                     "failed" => (Some(Outcome::Failed), Some("the session failed")),
-                    "waiting" if before.is_some() && before != Some("waiting") => {
+                    "waiting"
+                        if entry.run.task.is_none() && before.is_some_and(|b| b != "waiting") =>
+                    {
                         (None, Some(END_UNKNOWN))
                     }
                     "exited" | "lost" | "ended" if last.result.is_none() => (

@@ -37,10 +37,7 @@ pub struct TerminalReceipt {
 /// for one already, and its last run started a session and is still open. `NeedsYou` is open too: `follow` sets it
 /// while the session waits on the owner, and the run may still go on.
 pub fn should_enter(e: &Entry) -> Option<&str> {
-    let open = e
-        .last
-        .as_ref()
-        .filter(|l| matches!(l.result, None | Some(super::Outcome::NeedsYou)))?;
+    let open = e.last.as_ref().filter(|l| l.open())?;
     if !e.daily || e.pause_for_unknown.is_some() {
         return None;
     }

@@ -36,6 +36,7 @@ mod proof;
 pub mod routine;
 mod unknown; // ORCH-2 U4: pause_for_unknown
 pub use proof::END_UNKNOWN;
+pub(crate) use proof::SendProof;
 pub(crate) use proof::Turn;
 pub use unknown::{TerminalReceipt, UnknownPause};
 pub mod triggers; // a schedule whose time is an event // GitHub triggers, read with the user's `gh`
@@ -372,7 +373,7 @@ struct Stored {
 pub struct Schedules {
     path: PathBuf,
     /// The last run's own send id, for this core only. A restart cannot prove a turn by sequence alone.
-    sends: BTreeMap<String, String>,
+    sends: BTreeMap<String, proof::SendProof>,
     key: Result<Vec<u8>, String>,
     /// `Err`: the file could not be read; nothing fires and nothing is written over it.
     entries: Result<Vec<Entry>, String>,
@@ -796,7 +797,7 @@ impl Schedules {
     pub(crate) fn record(&mut self, entry: &Entry, last: Last) {
         self.record_send(entry, last, None);
     }
-    fn record_send(&mut self, entry: &Entry, last: Last, send: Option<String>) {
+    fn record_send(&mut self, entry: &Entry, last: Last, send: Option<proof::SendProof>) {
         self.sends.remove(&entry.id);
         let result = self.edit(|all| {
             if let Some(e) = all.iter_mut().find(|e| e.id == entry.id) {
@@ -1118,11 +1119,10 @@ fn run_entry(
     if result.is_ok() {
         routine::commit_after_start(&prep);
     }
-    let mut send = None;
-    let result = result.map(|(session, row)| {
-        send = row;
-        session
-    });
+    let (result, send) = match result {
+        Ok((session, send)) => (Ok(session), send),
+        Err(reason) => (Err(reason), None),
+    };
     let held = result.as_ref().is_err_and(|e| crate::pressure::is_held(e));
     // A due run that was held waits for memory and runs by itself (`pressure::wait`); its Last run says so.
     let waits = held && who == crate::pressure::Who::Session;
@@ -1177,6 +1177,11 @@ fn run_entry(
         }
         // A held run is no failure: no card, its record says why.
         let failed = last.reason.clone().filter(|_| !held && !retry);
+        // The seat may already have taken its prompt while the start returned the registry lock.
+        let send = send.map(|id| proof::SendProof {
+            start: sessions.scheduled_prompt_start(last.session.as_deref(), &id),
+            id,
+        });
         sessions.schedules.record_send(entry, last, send);
         // Look 11-17 v8 (Home S2-B): a failed run is the owner's card; a good one takes the card of an earlier
         // failure away (`schedules_changed`).

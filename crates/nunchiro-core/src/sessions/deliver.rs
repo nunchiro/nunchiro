@@ -502,6 +502,9 @@ impl Sessions {
             );
         }
         let _ = task_answers::finish(self, send_id, state == "submitted");
+        if state == "submitted" {
+            self.schedules.submitted(send_id, contract.seq);
+        }
         crate::record::resolve(
             &self.home,
             send_id,

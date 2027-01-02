@@ -36,9 +36,9 @@ pub(super) fn bring_current(sessions: &mut Sessions, request: &Request) -> Resul
     sessions.refresh()?;
     sessions.observe()
 }
-/// The core's tick keeps this registry current from now on.
-pub(crate) fn kept_current(sessions: &mut Sessions) {
-    sessions.board.ticked = true;
+/// Whether the core's last tick brought the registry up to date (`bring_current`).
+pub(crate) fn kept_current(sessions: &mut Sessions, yes: bool) {
+    sessions.board.ticked = yes;
 }
 
 impl Entry {

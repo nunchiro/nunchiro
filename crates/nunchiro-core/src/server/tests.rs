@@ -760,8 +760,40 @@ fn a_waiting_tick_never_stops_the_accept_loop() {
     assert_eq!(answered, Ok(true), "the list waited for the tick");
 }
 
-/// The owner's list, its token check included, saves nothing: the tick does. Another request still brings the
-/// registry up to date first, and so does a list of a core whose tick did not run yet.
+/// Whether rows still wait for a save after `ask`.
+fn waits_after(sessions: &Mutex<Sessions>, ask: impl FnOnce()) -> bool {
+    let mark = |on| {
+        let core = sessions.lock().unwrap();
+        crate::sessions::test_hooks::unsaved_mark(&core).swap(on, Ordering::SeqCst)
+    };
+    mark(true);
+    ask();
+    mark(false)
+}
+fn owner_asks(sessions: &Arc<Mutex<Sessions>>, home: &Path, op: &str) {
+    let (mut client, mut server) = UnixStream::pair().unwrap();
+    let request = serde_json::json!({"token": "t", "request": {"op": op}});
+    writeln!(client, "{request}").unwrap();
+    connection(
+        &mut server,
+        "t",
+        sessions,
+        &Arc::new(AtomicBool::new(false)),
+        &AtomicBool::new(false),
+        home,
+        &(0, String::new()),
+        None,
+    )
+    .unwrap();
+    drop(server);
+    let mut line = String::new();
+    BufReader::new(client).read_line(&mut line).unwrap();
+    let reply: Response = serde_json::from_str(&line).unwrap();
+    assert!(reply.is_ok(), "{op}: {line}");
+}
+
+/// A list, its caller check included, saves nothing: the tick does. Another request still brings the registry up to
+/// date first, and so does a list of a core whose tick did not run yet.
 #[test]
 fn a_list_leaves_the_save_to_the_tick() {
     let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -770,43 +802,47 @@ fn a_list_leaves_the_save_to_the_tick() {
     let _ = fs::remove_dir_all(&home);
     fs::create_dir_all(&home).unwrap();
     let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
-    // Whether rows still wait for a save after the owner asked for `op`.
-    let waits_after = |op: &str| {
-        let mark = |s: &Sessions, on| {
-            crate::sessions::test_hooks::unsaved_mark(s).swap(on, Ordering::SeqCst)
-        };
-        mark(&sessions.lock().unwrap(), true);
-        let (mut client, mut server) = UnixStream::pair().unwrap();
-        writeln!(
-            client,
-            "{}",
-            serde_json::json!({"token": "t", "request": {"op": op}})
-        )
-        .unwrap();
-        connection(
-            &mut server,
-            "t",
-            &sessions,
-            &Arc::new(AtomicBool::new(false)),
-            &AtomicBool::new(false),
-            &home,
-            &(0, String::new()),
-            None,
-        )
-        .unwrap();
-        drop(server);
-        let mut line = String::new();
-        BufReader::new(client).read_line(&mut line).unwrap();
-        let reply: Response = serde_json::from_str(&line).unwrap();
-        assert!(reply.is_ok(), "{op}: {line}");
-        mark(&sessions.lock().unwrap(), false)
-    };
-    assert!(!waits_after("list"), "no tick ran yet");
-    crate::sessions::kept_current(&mut sessions.lock().unwrap());
+    let waits = |op: &str| waits_after(&sessions, || owner_asks(&sessions, &home, op));
+    assert!(!waits("list"), "no tick ran yet");
+    let fast = Mutex::new(FastWindow::new(Instant::now(), 0));
+    let tick = || run_tick(&home, &sessions, &fast, &Arc::default()).unwrap();
+    tick();
     for op in ["list", "snapshot", "agent_list"] {
-        assert!(waits_after(op), "{op} saved");
+        assert!(waits(op), "{op} saved");
     }
-    assert!(!waits_after("agent_models"));
+    assert!(!waits("agent_models"));
+    // A session's own list, from where its request enters.
+    let caller = crate::sessions::test_hooks::seed_caller(&mut sessions.lock().unwrap(), &home);
+    let list = || Request::Session(crate::api::SessionReq::AgentList { mine: false });
+    assert!(
+        waits_after(&sessions, || {
+            let mut core = sessions.lock().unwrap();
+            core.handle_agent(&caller, list()).unwrap();
+        }),
+        "a session's list saved"
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// After a tick whose save failed, a list brings the registry up to date itself.
+#[test]
+fn a_failed_tick_leaves_the_save_to_the_next_list() {
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("srv-tick-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let fast = Mutex::new(FastWindow::new(Instant::now(), 0));
+    let file = home.join("sessions.json");
+    let _ = fs::remove_file(&file);
+    fs::create_dir(&file).unwrap();
+    let waits = waits_after(&sessions, || {
+        run_tick(&home, &sessions, &fast, &Arc::default()).unwrap();
+        fs::remove_dir(&file).unwrap();
+        owner_asks(&sessions, &home, "list");
+    });
+    assert!(!waits, "the failed tick counted as current");
     let _ = fs::remove_dir_all(&home);
 }
 

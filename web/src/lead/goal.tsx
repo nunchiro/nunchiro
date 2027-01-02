@@ -95,7 +95,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<boolean | 'redrafted' | 'moved' | 'unread'>(false);
-  const [fields, setFields] = useState({ goal: '', done: '', judge: '', stop: '' });
+  const [fields, setFields] = useState({ goal: '', done: '', judge: '', stop: '', judged: false });
   const [hidden, setHidden] = useState<number | null>(null); // a report the user closed (its `at`)
   const box = useRef<HTMLDivElement>(null);
   const waits = !!d && !d.started;
@@ -107,7 +107,10 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
     try {
       // One request: the draft read (its `at`) and every field as shown or edited; an emptied done box clears the lines.
       const f = editing ? fields : { goal: d.goal, done: (d.done ?? []).join('\n'), judge, stop: d.stop ?? '' };
-      await core.request({ op: 'task', operation: 'direction-start', project: session.project, id: String(d.at), all: true, text: f.goal, accept: f.done.split('\n').map((x) => x.trim()).filter(Boolean), due: f.stop, why: f.judge });
+      // The project's own test command goes by name: the one shown can be older than the project, and Start reads it anew.
+      const byName = d.judge === undefined && place?.judge === undefined && !(editing && fields.judged);
+      const why = byName ? 'default' : f.judge;
+      await core.request({ op: 'task', operation: 'direction-start', project: session.project, id: String(d.at), all: true, text: f.goal, accept: f.done.split('\n').map((x) => x.trim()).filter(Boolean), due: f.stop, why });
       setEditing(false);
     } catch (e) {
       const raw = rawError(e);
@@ -142,7 +145,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
   // Ended: still the report it was (its judge's commit, or no judge), never the waiting card.
   if (!d || (d.ended && waits) || (d.started && !d.report && !d.stopped) || (!waits && hidden === d.at)) return null;
   const kind = waits ? 'waits' : d.stopped ? 'stopped' : 'report';
-  const edit = () => (setFields({ goal: d.goal, done: (d.done ?? []).join('\n'), judge, stop: d.stop ?? '' }), setEditing(true));
+  const edit = () => (setFields({ goal: d.goal, done: (d.done ?? []).join('\n'), judge, stop: d.stop ?? '', judged: false }), setEditing(true));
   return (
     <div className="coord-after" data-direction={kind}>
       <p className="coord-line" role="status">
@@ -173,7 +176,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
           <dt>{t('goal.card.judge')}</dt>
           <dd>
             {editing ? (
-              <input {...PLAIN} aria-label={t('goal.card.judge')} className="mono" value={fields.judge} maxLength={300} onChange={(e) => setFields({ ...fields, judge: e.target.value })} />
+              <input {...PLAIN} aria-label={t('goal.card.judge')} className="mono" value={fields.judge} maxLength={300} onChange={(e) => setFields({ ...fields, judge: e.target.value, judged: true })} />
             ) : judge ? (
               <>
                 <code>{judge}</code> <span className="dim">{t(d.judge !== undefined ? 'goal.card.judgeSet' : 'goal.card.judgeRules')}</span>

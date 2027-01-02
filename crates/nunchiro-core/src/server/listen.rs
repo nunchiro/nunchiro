@@ -145,7 +145,7 @@ fn serve_with(home: &Path, record: bool) -> Result<(), String> {
     result
 }
 /// Runs one core tick: registry tick, `FastWindow::in_flight`, off-lock watches, scrollback drain, and check-in judge.
-fn run_tick(
+pub(super) fn run_tick(
     home: &Path,
     sessions: &Arc<Mutex<Sessions>>,
     fast: &Mutex<FastWindow>,
@@ -160,10 +160,11 @@ fn run_tick(
         let mut registry = sessions
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        if let Err(error) = registry.tick() {
+        let ticked = registry.tick();
+        crate::sessions::kept_current(&mut registry, ticked.is_ok());
+        if let Err(error) = ticked {
             eprintln!("waiting observer: {error}");
         }
-        crate::sessions::kept_current(&mut registry);
         (
             registry.scrollback_pending(),
             registry.in_flight(),

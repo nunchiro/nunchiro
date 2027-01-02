@@ -1120,8 +1120,7 @@ impl Sessions {
     ) -> Response {
         let stop_point = self.send_meta.stop_point.take(); // also when this request is refused
         self.changed(); // as `handle`: an agent's request may change what a window's snapshot reads
-        self.refresh()?;
-        self.observe()?;
+        bring_current(self, &request)?;
         self.prepare_agent_call(caller, &mut request)?;
         match &request {
             Request::Machine(MachineReq::MachineList) => {
@@ -1208,7 +1207,6 @@ impl Sessions {
                 request,
                 Request::Session(SessionReq::AgentList { mine: true })
             );
-            bring_current(self, &request)?;
             return Ok(Reply::Snapshot {
                 sessions: self
                     .started_order()

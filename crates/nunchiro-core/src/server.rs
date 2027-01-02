@@ -37,7 +37,7 @@ pub use client::{
 };
 pub(crate) use listen::wait_readable;
 #[cfg(test)]
-use listen::{exit_on_signal, flock_failure, serve_locked};
+use listen::{exit_on_signal, flock_failure, run_tick, serve_locked};
 pub use listen::{serve, serve_recording};
 mod peer;
 mod remote;

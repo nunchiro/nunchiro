@@ -826,6 +826,40 @@ fn switch_outcomes_table() {
     }
 }
 
+/// The rights of a running worker stay as last read while the ledger cannot be read.
+#[test]
+fn an_unreadable_ledger_never_stops_a_running_worker() {
+    let (rel_167, _, _) = rt::release_ids();
+    let mut h = Harness::open("unread-ledger", VERSION, rel_167, "ok", false);
+    let file = h.home.join("ledger.json");
+    let w = h.worker(None, "antigravity", None);
+    h.wait(&w.id, |s| s.agent_session_id.is_some());
+    mark_outside(&h.home, &w.id, Source::Web).unwrap();
+    h.wait(&w.id, |s| s.permission_mode.as_deref() == Some("auto"));
+    // Also when the first pass over it is the one that cannot read: no agent of its kind ran before.
+    assert!(h.core.own_auto_after_arm(&w.id, false));
+    crate::store::FAIL_READ.set(Some((file.clone(), 0, 1000)));
+    let _ = h.core.tick();
+    assert!(crate::store::read_failed());
+    let s = h.snap(&w.id).unwrap();
+    assert_eq!(s.state, SessionState::Running, "{:?}", s.problem);
+    let good = fs::read(&file).unwrap();
+    for bad in [&b"{ not json"[..], &good[..]] {
+        fs::write(&file, bad).unwrap();
+        h.tick_brief();
+        let s = h.snap(&w.id).unwrap();
+        assert_eq!(s.state, SessionState::Running, "{:?}", s.problem);
+        assert_eq!(h.mode_count("default"), 0);
+    }
+    // A new worker gets no Auto of its own from the older records that still hold for the running ones.
+    let new = h.worker(None, "antigravity", None);
+    assert!(h.core.own_auto_after_arm(&new.id, true));
+    fs::write(&file, b"{ not json").unwrap();
+    assert!(!h.core.own_auto_after_arm(&new.id, true));
+    fs::write(&file, good).unwrap();
+    h.close(&[&w.id, &new.id]);
+}
+
 #[test]
 fn native_auto_gate_table() {
     let (rel_167, _, _) = rt::release_ids();

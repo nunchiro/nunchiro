@@ -1597,7 +1597,9 @@ fn snapshot_key(registry: &Sessions, home: &Path) -> (u64, u64, u64, bool) {
         registry.revision(),
         crate::pty::output_seq(),
         // board.json holds the board's decisions, notes.json the week's lessons.
-        crate::board::sources::revision() + crate::notes::revision(home),
+        crate::board::sources::revision()
+            + crate::notes::revision(home)
+            + crate::store::unread::moved(),
         crate::keep_awake::held(),
     )
 }
@@ -1635,6 +1637,8 @@ fn snapshot_event(
         lesson_weeks: Vec<crate::ledger::lessons::WeekCard>,
         #[serde(skip_serializing_if = "Option::is_none")]
         design_warning: Option<&'static str>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        unread_files: Vec<crate::store::unread::Unread>,
     }
     serde_json::to_string(&Event {
         event: "snapshot",
@@ -1646,6 +1650,7 @@ fn snapshot_event(
         keep_awake_held,
         lesson_weeks: own_window.map_or(vec![], crate::ledger::lessons::for_window),
         design_warning: own_window.and_then(crate::project_notes::design_warning),
+        unread_files: own_window.map_or(vec![], crate::store::unread::list),
     })
     .map_err(|e| e.to_string())
 }

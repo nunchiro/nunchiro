@@ -673,9 +673,9 @@ fn the_named_lead_writes_the_cards_and_not_the_bot_that_led_before() {
             }
         }
     }
-    // Nobody knows who leads while the record cannot be read.
+    // Nobody knows who leads while the record cannot be read: the refusal names the file.
     fs::write(home.0.join("ledger.json"), "{").unwrap();
-    if !refused(put("bot", None, "New")) {
+    if !put("bot", None, "New").is_err_and(|e| e.contains("ledger.json")) {
         wrong.push("no record: bot may write".into());
     }
     assert_eq!(wrong, Vec::<String>::new());

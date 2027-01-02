@@ -15,10 +15,20 @@ fn keep(db: &nunchiro_store::Store, stored: &Stored, left: &[Task]) -> Result<()
     let all = serde_json::to_value(stored).map_err(said)?;
     let left = left.iter().map(serde_json::to_value);
     let left = left.collect::<Result<Vec<_>, _>>().map_err(said)?;
-    database::save::save(db, |tx| {
-        left.iter().try_for_each(|task| tx.keep_task(task))?;
-        tx.set_document("ledger.json", &all)
+    database::save::edit(db, |e| {
+        e.left.extend(left);
+        e.documents.insert("ledger.json", all);
     })
+}
+/// On a home with the database every change of tasks, Board and packages in `f` is one save. With files each is its own.
+pub(crate) fn together<T>(home: &Path, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    match database::of(home)? {
+        Some(db) if !database::save::is_open(&db) => {
+            let lock = CHANGE.lock().map_err(|_| "ledger unavailable")?;
+            database::save::together(&db, lock, f)
+        }
+        _ => f(),
+    }
 }
 
 impl Ledger {
@@ -26,9 +36,6 @@ impl Ledger {
         store::unread::noted(&self.file, || self.parse())
     }
 
-    fn home(&self) -> &Path {
-        self.file.parent().unwrap_or(Path::new(""))
-    }
     /// What the file holds; none: there is no file.
     fn bytes(&self) -> Result<Option<Vec<u8>>, String> {
         match store::open_regular(&self.file).and_then(|file| store::read_capped(file, FILE_MAX)) {
@@ -40,7 +47,7 @@ impl Ledger {
 
     pub(super) fn parse(&self) -> Result<Stored, String> {
         let read: Result<Option<Stored>, String> = match database::of(self.home())? {
-            Some(db) => match db.read().document("ledger.json")? {
+            Some(db) => match database::save::document(&db, "ledger.json")? {
                 Some(all) => serde_json::from_value(all).map(Some).map_err(said),
                 None => Ok(None),
             },
@@ -114,7 +121,7 @@ impl Ledger {
         self.read()?; // marks it, and refuses a version this build does not read: not a ledger without caps
         let db = database::of(self.home())?;
         let raw = match &db {
-            Some(db) => db.read().document("ledger.json")?,
+            Some(db) => database::save::document(db, "ledger.json")?,
             None => match self.bytes()? {
                 Some(bytes) => Some(serde_json::from_slice(&bytes).map_err(said)?),
                 None => None,
@@ -307,11 +314,21 @@ impl Ledger {
                 None => self.write_file(&mut stored, untrimmed, &dependencies, reopened)?,
             };
             if written.is_ok() {
-                results::add(home, counted);
+                let home = home.to_path_buf();
+                database::save::after(db.as_deref(), move || results::add(&home, counted));
             }
             let now = standings(&stored);
             let moved = |of: &&String| stood.get(*of) != now.get(*of);
-            self.raise(stood.keys().chain(now.keys()).filter(moved).cloned());
+            let moved: Vec<String> = stood
+                .keys()
+                .chain(now.keys())
+                .filter(moved)
+                .cloned()
+                .collect();
+            let ledger = Self {
+                file: self.file.clone(),
+            };
+            database::save::after(db.as_deref(), move || ledger.raise(moved));
         }
         written.and_then(|()| project(&stored, meta))
     }
@@ -322,9 +339,12 @@ impl Ledger {
         &self,
         f: impl FnOnce(&mut LedgerLock<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
-        let guard = CHANGE
-            .lock()
-            .map_err(|_| "ledger unavailable".to_string())?;
+        let db = database::of(self.home())?;
+        // The open save of this thread holds the lock already.
+        let guard = match db.as_deref().is_some_and(database::save::is_open) {
+            true => None,
+            false => Some(CHANGE.lock().map_err(|_| "ledger unavailable")?),
+        };
         let mut lock = LedgerLock {
             ledger: self,
             _guard: guard,
@@ -333,9 +353,12 @@ impl Ledger {
         let out = f(&mut lock);
         let dropped = std::mem::take(&mut lock.dropped);
         drop(lock); // the notes lock is never taken under this one
-        let home = self.file.parent().unwrap_or(Path::new(""));
+        if let (Some(db), Err(e)) = (&db, &out) {
+            database::save::fail(db, e);
+        }
+        let home = self.home().to_path_buf();
         // Also after an error: it can come after the rename, and this reads what the file really holds.
-        lessons::drop_tasks(home, &dropped);
+        database::save::after(db.as_deref(), move || lessons::drop_tasks(&home, &dropped));
         out
     }
 
@@ -354,7 +377,7 @@ impl Ledger {
 
 pub(crate) struct LedgerLock<'a> {
     pub(super) ledger: &'a Ledger,
-    _guard: std::sync::MutexGuard<'static, ()>,
+    _guard: Option<std::sync::MutexGuard<'static, ()>>,
     dropped: Vec<String>,
 }
 

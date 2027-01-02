@@ -621,9 +621,18 @@ impl Packages {
         }
         Ok(self.dir.join(format!("{id}.json")))
     }
+    fn database(&self) -> Result<Option<std::sync::Arc<nunchiro_store::Store>>, String> {
+        crate::database::of(self.dir.parent().unwrap_or(&self.dir))
+    }
     /// Task `id`'s package; an empty one when it has none.
     pub fn get(&self, id: &str) -> Result<Package, String> {
         let file = self.file(id)?;
+        if let Some(db) = self.database()? {
+            let text = crate::database::save::package(&db, id);
+            return text.map_or(Ok(Package::default()), |text| {
+                serde_json::from_str(&text).map_err(|e| format!("{id}.json: {e}"))
+            });
+        }
         match store::open_regular(&file).and_then(|f| store::read_capped(f, FILE_MAX)) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{id}.json: {e}")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Package::default()),
@@ -641,6 +650,12 @@ impl Packages {
             .map_err(|_| "packages unavailable".to_string())?;
         let mut p = self.get(id)?;
         let out = f(&mut p)?;
+        if let Some(db) = self.database()? {
+            let text = serde_json::to_string(&p).map_err(|e| e.to_string())?;
+            let id = id.to_string();
+            crate::database::save::edit(&db, |e| drop(e.packages.insert(id, text)))?;
+            return Ok((out, p));
+        }
         store::private_dir(&self.dir)?;
         let bytes = serde_json::to_vec_pretty(&p).map_err(|e| e.to_string())?;
         store::write_capped(&self.file(id)?, &bytes, FILE_MAX)?;

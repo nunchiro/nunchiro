@@ -384,17 +384,18 @@ fn sync_manual_to_ledger(
     if pending.is_empty() {
         return false;
     }
-    let Ok(migrated) = Ledger::open(home).migrate_manual_items(&pending) else {
-        return false;
-    };
-    if migrated.is_empty() {
-        return false;
-    }
-    for id in &migrated {
-        disk.item_meta.entry(id.clone()).or_default().migrated = true;
-    }
-    let _ = disk.save(home);
-    true
+    crate::ledger::together(home, || {
+        let migrated = Ledger::open(home).migrate_manual_items(&pending)?;
+        if migrated.is_empty() {
+            return Ok(false);
+        }
+        for id in &migrated {
+            disk.item_meta.entry(id.clone()).or_default().migrated = true;
+        }
+        let _ = disk.save(home);
+        Ok(true)
+    })
+    .unwrap_or(false)
 }
 
 fn manual_place(home: &Path, card: &persistence::Manual, sessions: &[Session]) -> PathBuf {
@@ -1430,7 +1431,7 @@ fn refuse_code_item_move(
         Some(CODE_ITEM_MOVE_REFUSED),
         now,
     );
-    let _ = disk.save(home);
+    let _ = disk.save_refusal(home);
     Err(
         "cannot move a code item: its column is derived from live state; use task settle, task wait, or task done"
             .into(),

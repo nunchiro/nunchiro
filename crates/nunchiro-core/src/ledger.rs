@@ -37,7 +37,7 @@ pub mod redact;
 mod remotes; // what a project's git remotes mean for the no-card route into main
 mod results;
 mod save; // reading, finishing and writing one change
-pub(crate) use save::LedgerLock;
+pub(crate) use save::{LedgerLock, together};
 pub(crate) mod resume;
 pub mod review;
 pub(crate) mod road;
@@ -1595,6 +1595,8 @@ fn pre_m2_backup_path(file: &Path) -> PathBuf {
 #[cfg(test)]
 mod card_tests;
 #[cfg(test)]
+mod database_tests;
+#[cfg(test)]
 mod item_ops_tests;
 #[cfg(test)]
 mod item_reply_tests;
@@ -1622,8 +1624,6 @@ mod results_tests;
 mod resume_tests;
 #[cfg(test)]
 mod standing_tests;
-#[cfg(test)]
-mod database_tests;
 #[cfg(test)]
 mod task_archive_tests;
 #[cfg(test)]

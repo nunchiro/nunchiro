@@ -1,5 +1,5 @@
 use super::{Column, defaults};
-use crate::store;
+use crate::{database, store};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -122,6 +122,17 @@ pub(super) struct Held {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 impl Stamp {
+    /// Of the stored Board; none when nothing is stored. In the database each save counts, also one of the tasks alone.
+    pub fn now(home: &Path) -> Result<Option<Self>, String> {
+        if let Some(db) = database::of(home)? {
+            return Ok(Some(Self(db.read().n, 0, 0, 0, 0, 0)));
+        }
+        match fs::symlink_metadata(home.join("board.json")) {
+            Ok(meta) => Ok(Some(Self::of(&meta))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
     pub fn of(meta: &fs::Metadata) -> Self {
         Self(
             meta.mtime(),
@@ -170,14 +181,17 @@ impl Default for Disk {
 impl Disk {
     pub fn load(home: &Path) -> Result<Self, String> {
         let file = home.join("board.json");
-        store::unread::noted(&file, || Self::parse(&file))
+        store::unread::noted(&file, || Self::parse(home, &file))
     }
-    fn parse(file: &Path) -> Result<Self, String> {
-        let Some(bytes) = read_regular(file, 8 * 1024 * 1024)? else {
+    fn parse(home: &Path, file: &Path) -> Result<Self, String> {
+        let read = match database::of(home)? {
+            Some(db) => database::save::document(&db, "board.json")?.map(serde_json::from_value),
+            None => read_regular(file, 8 * 1024 * 1024)?.map(|b| serde_json::from_slice(&b)),
+        };
+        let Some(read) = read else {
             return Ok(Self::default());
         };
-        let mut disk: Self =
-            serde_json::from_slice(&bytes).map_err(|e| format!("invalid board store: {e}"))?;
+        let mut disk: Self = read.map_err(|e| format!("invalid board store: {e}"))?;
         // V2.5-36 (needs 150): with no board.toml behind them, needs 43's four stored defaults move to the
         // five (columns from a board.toml are its business: `reload` migrates the file). Titles are the user's:
         // renamed (Korean) titles still match and are kept.
@@ -328,7 +342,19 @@ impl Disk {
         }
         self.config_stamp = Some(stamp);
     }
+    /// Before the request ends with an error: the card keeps the note of it.
+    pub fn save_refusal(&self, home: &Path) -> Result<(), String> {
+        self.save(home)?;
+        match database::of(home)? {
+            Some(db) => database::save::edit(&db, |e| e.refusal = true),
+            None => Ok(()),
+        }
+    }
     pub fn save(&self, home: &Path) -> Result<(), String> {
+        if let Some(db) = database::of(home)? {
+            let all = serde_json::to_value(self).map_err(|e| e.to_string())?;
+            return database::save::edit(&db, |e| drop(e.documents.insert("board.json", all)));
+        }
         let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
         if bytes.len() > 8 * 1024 * 1024 {
             return Err("board store exceeds 8 MiB".into());

@@ -117,6 +117,8 @@ pub(crate) fn needs_projection(request: &Request) -> bool {
 }
 #[cfg(test)]
 mod card_tests;
+#[cfg(test)]
+mod database_tests;
 mod items;
 #[cfg(test)]
 mod items_tests;
@@ -301,6 +303,26 @@ fn run(
     }
     let merging_slice = merging.unwrap_or(&[]);
     let changes = changes(home, &request)?;
+    let (disk, reset) =
+        crate::ledger::together(home, || edit(home, sessions, request, actor, merging_slice))?;
+    let tasks = crate::ledger::Ledger::open(home).list();
+    let tasks = tasks.map_err(|e| not_shown(changes, e))?;
+    if reset {
+        eprintln!("board: stale completion markers reset");
+    }
+    let shown = build_snapshot(home, disk, sessions, tasks, merging);
+    let board = shown.map_err(|e| not_shown(changes, e))?;
+    Ok(Reply::BoardSnapshot { board })
+}
+
+/// The saved Board after the request, and whether it forgot marks of sessions.
+fn edit(
+    home: &Path,
+    sessions: &[Session],
+    request: Result<BoardTaskRequest, Request>,
+    actor: &str,
+    merging_slice: &[String],
+) -> Result<(persistence::Disk, bool), String> {
     let mut disk = persistence::Disk::load(home)?;
     let old = disk.clone();
     let reset = reconcile_sessions(&mut disk, sessions);
@@ -495,13 +517,10 @@ fn run(
     }
     release_drags(&mut disk, sessions);
     stamp_done(&mut disk, sessions);
-    let tasks = save_then_read(home, (disk != old).then_some(&disk), changes)?;
-    if reset {
-        eprintln!("board: stale completion markers reset");
+    if disk != old {
+        disk.save(home)?;
     }
-    let shown = build_snapshot(home, disk, sessions, tasks, merging);
-    let board = shown.map_err(|e| not_shown(changes, e))?;
-    Ok(Reply::BoardSnapshot { board })
+    Ok((disk, reset))
 }
 
 /// Whether the request can write. Then the tasks are read before its first write: a refused request changes nothing.
@@ -513,18 +532,6 @@ fn changes(home: &Path, request: &Result<BoardTaskRequest, Request>) -> Result<b
         return Ok(false);
     }
     crate::ledger::Ledger::open(home).list().map(|_| true)
-}
-
-fn save_then_read(
-    home: &Path,
-    disk: Option<&persistence::Disk>,
-    changes: bool,
-) -> Result<Vec<crate::ledger::Task>, String> {
-    if let Some(disk) = disk {
-        disk.save(home)?;
-    }
-    let read = crate::ledger::Ledger::open(home).list();
-    read.map_err(|e| not_shown(changes, e))
 }
 
 fn not_shown(changes: bool, e: String) -> String {
@@ -1278,13 +1285,9 @@ static LOADED: std::sync::Mutex<
 pub(crate) fn observe(home: &Path, sessions: impl FnOnce() -> Vec<Session>) -> Result<(), String> {
     // v1b-18: the tick also refreshes decision items (and, without board.json, still reads board.toml's sources).
     let sessions = std::cell::LazyCell::new(sessions);
-    let stamp = match std::fs::symlink_metadata(home.join("board.json")) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            crate::store::unread::set(&home.join("board.json"), None);
-            return decisions::refresh(home, &mut persistence::Disk::default(), || &sessions);
-        }
-        Err(e) => return Err(e.to_string()),
-        Ok(meta) => persistence::Stamp::of(&meta),
+    let Some(stamp) = persistence::Stamp::now(home)? else {
+        crate::store::unread::set(&home.join("board.json"), None);
+        return decisions::refresh(home, &mut persistence::Disk::default(), || &sessions);
     };
     // The idle tick re-reads board.json only when its stamp (mtime, inode, size, ctime) moved.
     let cached = LOADED

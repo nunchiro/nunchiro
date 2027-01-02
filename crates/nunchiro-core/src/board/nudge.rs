@@ -296,9 +296,7 @@ fn prepare(
 
 /// board.json's stamp; none when it is missing or cannot be read (then any later change is still a change).
 fn board_stamp(home: &Path) -> Option<persistence::Stamp> {
-    std::fs::symlink_metadata(home.join("board.json"))
-        .ok()
-        .map(|meta| persistence::Stamp::of(&meta))
+    persistence::Stamp::now(home).ok().flatten()
 }
 
 /// True only for a nudge output: exactly `{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",

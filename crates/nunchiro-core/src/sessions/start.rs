@@ -567,7 +567,9 @@ impl Sessions {
             &words.approved_args,
             &launch.env,
             launch.origin.clone(),
-            launch.codex_read_only,
+            // The last step can have made the sandbox read-only.
+            (launch.codex_read_only)
+                .map(|ro| ro || crate::codex_sandbox::stated(&words.permission) == Some(true)),
             launch.codex_hooks_clear,
             launch.codex_listed,
             (words.home_mode).filter(|_| launch.start.kind == AgentKind::Claude),

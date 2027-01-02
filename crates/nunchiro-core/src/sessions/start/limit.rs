@@ -166,6 +166,8 @@ pub(crate) struct Held {
     pub(in crate::sessions) cap: PermissionChoice,
     /// The mode of the session that this start goes on for, when it ended or the user starts it again (`start_mode`).
     ran: Option<PermissionChoice>,
+    /// That session was in Plan, which `ran` counts as Ask.
+    ran_plan: bool,
     /// Restart closes this running tab before the window asks for its replacement.
     restarting: Option<String>,
     /// That session does not say its mode, so `ran` is `lost_mode`.
@@ -203,6 +205,7 @@ impl Held {
             old: BTreeMap::new(),
             cap: FullAccess,
             ran: None,
+            ran_plan: false,
             restarting: None,
             guessed: false,
             restore_full: false,
@@ -374,12 +377,15 @@ fn ran_in(sessions: &Sessions, launch: &Launch, id: &str, far: bool) -> (Permiss
 
 /// The last mode of the Lead whose conversation `start` continues. None when it is not known.
 fn lead_was_in(sessions: &Sessions, start: &StartSession) -> Option<CanonicalMode> {
-    use crate::caps::canonical::{from_choice, from_native, to_choice};
     let project = std::fs::canonicalize(&start.project).ok()?;
     let runs = rows(sessions).filter(|m| continues(start, m) && m.project == project);
-    let row = runs.max_by_key(|m| m.started_at)?;
+    named_last(sessions, runs.max_by_key(|m| m.started_at)?)
+}
+
+/// The last mode of `row`. Plan counts as Ask, so only the recorded name tells it.
+fn named_last(sessions: &Sessions, row: &Session) -> Option<CanonicalMode> {
+    use crate::caps::canonical::{from_choice, from_native, to_choice};
     let last = sessions.last_mode(&row.id)?;
-    // Plan counts as Ask: only the recorded name tells it.
     let ran = (row.ran_mode.as_deref()).and_then(|name| from_native(row.kind, name));
     ran.filter(|mode| to_choice(*mode) == last)
         .or(from_choice(last))
@@ -521,6 +527,8 @@ impl Launch {
             None => Ask,
         };
         self.limit.ran = Some(ran);
+        let named = row.filter(|_| fits).and_then(|m| named_last(sessions, m));
+        self.limit.ran_plan = named == Some(CanonicalMode::Plan);
         if fits && !led && (shell || ended) {
             return;
         }
@@ -604,23 +612,30 @@ impl Launch {
             false => self,
         }
     }
-    /// The user's pick for this start takes the place of the mode in the saved command. A start that can go on in an
-    /// earlier conversation, or comes from another Mac, stays under that mode; one that is not readable counts as Manual.
+    /// The user's pick for this start takes the place of the mode in the saved command. A mode that the window keeps, and a
+    /// start that can go on in an earlier conversation, stay under that mode; one that is not readable counts as Manual.
     pub(in crate::sessions) fn picks_over_saved_mode(&mut self) {
-        let picked = match &mut self.start.permission_mode {
-            Some(StartMode::Picked { picked }) => picked,
-            Some(StartMode::Kept(mode)) if self.machine.is_some() => mode, // a link drops the mark of a pick
-            _ => return,
+        let (picked, kept) = match &mut self.start.permission_mode {
+            Some(StartMode::Picked { picked }) => (picked, false),
+            Some(StartMode::Kept(mode)) => (mode, true), // also a pick over a link
+            None => return,
         };
         let (kind, args, lead) = (self.start.kind, &self.start.args, self.limit.starts_lead);
         let saved = std::mem::take(&mut self.approved_args);
         self.approved_args = without_mode_words(kind, &saved);
-        let goes_on = self.machine.is_some()
+        let goes_on = kept
+            || self.machine.is_some()
             || self.start.resume.is_some() && !lead
             || args.iter().chain(&saved).any(|w| continues_word(kind, w));
         if goes_on && self.approved_args.len() < saved.len() {
+            let plan = ["plan", "--permission-mode=plan"];
+            let plan = saved.iter().any(|w| plan.contains(&w.as_str()))
+                || crate::codex_sandbox::stated(&saved) == Some(true);
             let mode = crate::caps::stated_mode(kind, &[&saved]).unwrap_or(Ask);
-            let mode = crate::caps::canonical::from_choice(mode);
+            let mode = match plan {
+                true => Some(CanonicalMode::Plan),
+                false => crate::caps::canonical::from_choice(mode),
+            };
             *picked = mode.map_or(*picked, |mode| {
                 crate::caps::canonical::stricter(*picked, mode)
             });
@@ -741,6 +756,31 @@ impl Launch {
         let ran = sessions.own_mode(&old.id)?;
         (!off && rank(mode) > rank(ran)).then_some(ran)
     }
+    /// Whether Plan is the lowest mode known for this start: that of the session that hands it the work, or with `ruled`
+    /// (`start_mode`) of the one that it goes on for. Plan counts as Ask, so no limit tells it.
+    fn goes_on_in_plan(&self, sessions: &Sessions, ruled: bool) -> bool {
+        let (start, held) = (&self.start, &self.limit);
+        let giver = held.after.as_deref().and_then(|id| sessions.entry_meta(id));
+        let giver = giver.filter(|m| !held.starts_lead && !continues(start, m));
+        let old = rows(sessions).filter(|m| ruled && continues(start, m));
+        let old = old.max_by_key(|m| m.started_at);
+        let plan = |m| named_last(sessions, m) == Some(CanonicalMode::Plan);
+        !self.home_lock && (ruled && held.ran_plan || giver.into_iter().chain(old).any(plan))
+    }
+    /// The words of this start in Plan.
+    fn in_plan(&self, args: &[String], previous: Option<PermissionChoice>) -> Words {
+        let (kind, mut to) = (self.start.kind, self.words(args, Ask));
+        for word in &mut to.permission {
+            match (kind, word.as_str()) {
+                (AgentKind::Claude, "manual") => *word = "plan".into(),
+                (AgentKind::Codex, "workspace-write") => *word = "read-only".into(),
+                _ => {}
+            }
+        }
+        let name = crate::caps::canonical::to_native(kind, CanonicalMode::Plan);
+        (to.ran_mode, to.begins, to.previous) = (name.map(String::from), Some(Ask), previous);
+        to
+    }
     /// The last step before the agent starts: a run that limits this start may have been lowered while it was prepared.
     /// The start is lowered then and not refused: the session before it may have stopped already.
     pub(in crate::sessions) fn settled(
@@ -750,8 +790,13 @@ impl Launch {
     ) -> (Words, PermissionChoice, Links) {
         let mut held = self.limit.clone();
         held.read(sessions, &self.start, &self.project);
-        held.restore_full &=
-            super::super::settings::allow_full_access(&sessions.settings, &sessions.home);
+        let allow = super::super::settings::allow_full_access;
+        let on = allow(&sessions.settings, &sessions.home);
+        held.restore_full &= on;
+        // Switched off while this start was prepared: the agent's own settings can name Full access without a word here.
+        if !on && allow(&self.settings, &self.home) {
+            held.cap = meet(held.cap, Auto);
+        }
         let keeps = held.beside && self.start.kind == AgentKind::Claude;
         let after = held.after.as_deref().filter(|_| !held.starts_lead);
         let most = after.map_or(FullAccess, |old| unnamed(sessions, old, keeps));
@@ -791,6 +836,13 @@ impl Launch {
         let wish = self.start.resume.is_some() && self.start.permission_mode.is_some();
         let below = (!held.leads.is_empty() || far_lead.is_some()) && !wish;
         let (most, previous) = self.start_mode(sessions);
+        // Claude takes Plan from these words already, or goes on in it where the core names no mode.
+        let plan = ["--permission-mode", "plan"];
+        let stays = self.start.kind == AgentKind::Claude
+            && (named(&words).is_none() || words.permission.windows(2).any(|w| w == plan));
+        if !stays && self.goes_on_in_plan(sessions, previous.is_some()) {
+            return (self.in_plan(args, previous), held.cap, links);
+        }
         if self.start.kind == AgentKind::Acp
             && (!below || self.machine.is_some())
             && previous.is_some()

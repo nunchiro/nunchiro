@@ -366,6 +366,9 @@ fn render_tail_denies(
         for file in PROTECTED_HOME_FILES {
             explicit_denies.push(format!("(literal {})", sbpl_literal(&home.join(file))?));
         }
+        for start in crate::rights_files::DATABASE {
+            explicit_denies.push(format!("(prefix {})", sbpl_literal(&home.join(start))?));
+        }
     }
     for u in user_homes {
         for sub in [".codex", ".claude", ".gemini", ".config"] {

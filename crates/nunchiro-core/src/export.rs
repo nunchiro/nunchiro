@@ -117,6 +117,12 @@ pub fn run(home: &Path, verb: &str, args: &[String]) -> Result<(), String> {
 }
 
 pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
+    if crate::database::moved(home)? {
+        return Err(
+            "the tasks of this home are in its database, and an export cannot carry them yet"
+                .into(),
+        );
+    }
     let mut paths: Vec<String> = FILES.iter().map(|f| f.to_string()).collect();
     let mut left = Vec::new();
     for dir in DIRS {
@@ -542,6 +548,9 @@ fn land(
     note(home.to_path_buf(), made);
     store::private_dir(home)?;
     let _lock = lock(home)?;
+    if crate::database::moved(home)? {
+        return Err("this home has a task database: import goes into a fresh home (set NUNCHIRO_HOME to a new folder)".into());
+    }
     for name in FILES.iter().chain(DIRS.iter()) {
         if home.join(name).symlink_metadata().is_ok() {
             return Err(format!(

@@ -13,6 +13,7 @@ use std::{
 pub(crate) mod save;
 
 pub use nunchiro_store::home::record_path;
+pub use nunchiro_store::home::{moved, record_path};
 
 static OPEN: Mutex<BTreeMap<PathBuf, Arc<Store>>> = Mutex::new(BTreeMap::new());
 
@@ -42,24 +43,26 @@ fn take(
 pub(crate) fn of(home: &Path) -> Result<Option<Arc<Store>>, String> {
     take(home, place::open)
 }
-/// Once at the start of a core, under its lock and before anything else of the home changes.
-pub(crate) fn start(home: &Path) -> Result<(), String> {
-    take(home, place::start).map(drop)
+/// Once at the start of a core, under its lock and before anything else of the home changes. The store closes with the
+/// answer, also when the start fails later.
+pub(crate) fn start(home: &Path) -> Result<Running, String> {
+    take(home, place::start).map(|_| Running(real(home)))
+}
+pub(crate) struct Running(PathBuf);
+impl Drop for Running {
+    fn drop(&mut self) {
+        let store = stores().remove(&self.0);
+        if let Some(store) = store
+            && let Err(e) = known_head(&self.0, store.read().n)
+        {
+            eprintln!("task database: {e}");
+        }
+    }
 }
 /// Raises the last known number, so that an older copy in the place of the database is found at the next start.
 pub(crate) fn known_head(home: &Path, n: i64) -> Result<(), String> {
     place::known_head(home, n)
 }
-/// The clean stop of a core.
-pub(crate) fn stop(home: &Path) {
-    let store = stores().remove(&real(home));
-    if let Some(store) = store
-        && let Err(e) = known_head(home, store.read().n)
-    {
-        eprintln!("task database: {e}");
-    }
-}
-
 /// The lock that a core holds for its whole life. `Err` holds what the system said.
 pub(crate) fn lock(home: &Path) -> Result<Result<File, std::io::Error>, String> {
     let path = place::lock_path(home);
@@ -86,6 +89,12 @@ pub fn move_home(home: &Path, half: &str) -> Result<Counts, String> {
         "finish" => place::finish,
         _ => return Err("usage: nunchiro store prepare|finish".into()),
     };
+    // The shell of an agent can outlive the core, with or without the variable.
+    if std::env::var_os("NUNCHIRO_SESSION").is_some()
+        || crate::peer::self_under_holder().unwrap_or(true)
+    {
+        return Err("only the owner moves a home, in a terminal outside Nunchiro".into());
+    }
     let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
     let sessions = store::load_all(home)?.0;
     let sessions = sessions

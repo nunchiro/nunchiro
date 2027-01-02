@@ -264,7 +264,10 @@ impl Inside {
 /// `now` and `inside` are held for a moment only, never during disk work.
 pub struct Store {
     id: String,
+    pub(crate) path: PathBuf,
     wal: PathBuf,
+    /// One copy at a time; taken before `writer`.
+    pub(crate) copying: Mutex<()>,
     writer: Mutex<Writer>,
     inside: Mutex<Inside>,
     now: RwLock<Arc<State>>,
@@ -328,14 +331,14 @@ impl Store {
         schema::look(path)?;
         let mut db = schema::connect(path, false)?;
         let t = db.transaction().map_err(sql)?;
-        schema::healthy(&t)?;
-        let now = State::load(&t).map_err(sql)?;
-        let id = schema::id(&t).map_err(sql)?;
+        let (id, now) = State::checked(&t)?;
         drop(t);
         schema::empty_at_close(&db, true).map_err(sql)?;
         Ok(Self {
             id,
+            path: path.into(),
             wal: schema::beside(path, "-wal"),
+            copying: Mutex::default(),
             writer: Mutex::new(Writer {
                 db,
                 trouble: Trouble::None,

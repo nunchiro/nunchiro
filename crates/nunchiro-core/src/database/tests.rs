@@ -86,6 +86,52 @@ fn a_core_does_not_start_without_the_database_of_its_home() {
     assert_eq!(names(), before);
 }
 
+/// The refusal names the copy; putting it back is a step of its own, and then the core starts again.
+#[test]
+fn a_damaged_database_stops_the_start_and_the_named_copy_comes_back() {
+    let (_dir, home) = home();
+    assert!(restore(&home, 1).is_err(), "the files count");
+    move_home(&home, "prepare").unwrap();
+    move_home(&home, "finish").unwrap();
+    let started = start(&home).unwrap();
+    let first = of(&home).unwrap().unwrap();
+    let cause = nunchiro_store::Cause {
+        who: "user".into(),
+        started: nunchiro_store::Started::Unknown,
+        why: None,
+        app: "test".into(),
+    };
+    let note = |t: &mut nunchiro_store::Tx<'_>| t.put("board", "note", 0, None, "1".into());
+    let (_, n) = first.save(&cause, note).unwrap();
+    copy_when_due(&home, &first);
+    let state = fs::read_to_string(home.join("store.state")).unwrap();
+    assert!(state.contains(&format!("\"head\":{n},")), "{state}");
+    let id = first.id().to_string();
+    drop(first);
+    drop(started);
+
+    let database = home.join("nunchiro.db");
+    fs::write(&database, "damaged").unwrap();
+    let why = start(&home).err().unwrap();
+    assert!(why.contains("nunchiro store restore 1"), "{why}");
+    assert_eq!(fs::read(&database).unwrap(), b"damaged");
+    let running = lock(&home).unwrap().unwrap();
+    assert!(restore(&home, 1).unwrap_err().contains("stop it first"));
+    drop(running);
+    assert!(restore(&home, 2).is_err());
+    assert!(start(&home).is_err(), "nothing comes back by itself");
+
+    // A lost state file is no reason against the copy.
+    fs::remove_file(home.join("store.state")).unwrap();
+    assert!(start(&home).err().unwrap().contains("restore 1"));
+    let said = restore(&home, 1).unwrap();
+    let kept = said.rsplit_once(" in ").unwrap().1;
+    assert_eq!(fs::read(kept).unwrap(), b"damaged");
+    let _started = start(&home).unwrap();
+    let store = of(&home).unwrap().unwrap();
+    assert!(store.id() != id && store.read().get("task", "t1").is_some());
+}
+
 /// They would carry the files as they were at the move, and say that it worked.
 #[test]
 fn a_moved_home_gives_no_export_and_takes_no_import() {

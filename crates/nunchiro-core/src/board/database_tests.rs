@@ -280,8 +280,11 @@ fn a_stop_leaves_each_change_whole_or_not_there() {
         let done = (answered..=answered + 1).find(|n| after(*n) == found);
         let done = done.unwrap_or_else(|| panic!("{at} {save}: {answered} answered, {found:?}"));
         if !at.is_empty() {
-            let kept = usize::from(at == "saved");
-            assert_eq!((answered, done), (save - 1, save - 1 + kept), "{at} {save}");
+            assert_eq!(done - answered, usize::from(at == "saved"), "{at} {save}");
+        }
+        // One save has more than one place of this kind.
+        if !["", "half"].contains(&at) {
+            assert_eq!(answered, save - 1, "{at} {save}");
         }
         change(&home, done + 1);
         assert_eq!(now(&home), after(done + 1), "{at} {save}: the next change");

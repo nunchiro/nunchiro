@@ -278,7 +278,8 @@ each hour, and two weeks later each day, in `nunchiro.db.copies`. The newest 24 
 core that cannot open its database names the newest good copy with its number and date; `nunchiro store offer` prints both as
 JSON, `null` when the database opens, or why no copy is offered: `{"none":"copy"}`, `"space"` or `"version"`. `restore` refuses while the database opens. Only in your own terminal, with the
 core stopped. What was saved after the copy is not in it. The database of before is moved to `nunchiro.db.kept-<time>` and
-never removed. Lines that were still to send are held, because they may have been sent. The copies are on the same disk, so
+never removed. Lines that Nunchiro still had to send to agents are held, because they may have been
+sent; only the line that ends a wait for quota still goes. Your own waiting messages are not in the database and stay. The copies are on the same disk, so
 they do not help when the disk is lost. They hold the same words as the database, without masking.
 
 ### `nunchiro import <file>`

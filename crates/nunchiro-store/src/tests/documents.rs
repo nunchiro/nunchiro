@@ -182,7 +182,7 @@ fn words_and_steps_are_saved_with_their_change_or_not_at_all() {
 }
 
 #[test]
-fn a_copy_is_complete_and_a_restored_store_holds_what_was_to_send() {
+fn a_copy_is_complete_and_a_restored_store_sends_only_the_line_of_the_quota() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let (store, _) = moved_in(dir.path());
@@ -220,12 +220,14 @@ fn a_copy_is_complete_and_a_restored_store_holds_what_was_to_send() {
     );
     assert_eq!(
         (old["owed"].as_array().unwrap().len(), &now["owed"]),
-        (2, &json!([]))
+        // Without it the task would wait for ever. The other line may have been sent already.
+        (2, &json!([old["owed"][0]]))
     );
+    assert_eq!(old["owed"][0]["id"], "quota-t2");
     assert_eq!(old["places"], now["places"]);
     let db = Connection::open(&back).unwrap();
     let held = "SELECT count(*) FROM to_send WHERE state = 'held'";
-    assert_eq!(db.query_row(held, [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+    assert_eq!(db.query_row(held, [], |r| r.get::<_, i64>(0)).unwrap(), 1);
 
     let mut broken = bytes;
     broken.truncate(3 * 4096);

@@ -39,6 +39,10 @@ fn take(
 }
 
 /// None: the old files count. An error: neither counts for certain, so refuse, change nothing and say it.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the saving functions are its first callers")
+)]
 pub(crate) fn of(home: &Path) -> Result<Option<Arc<Store>>, String> {
     take(home, place::open)
 }

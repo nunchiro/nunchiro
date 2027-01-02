@@ -1,6 +1,7 @@
 //! Staffing a task: what to start for a seat, the account it runs on, and the steps that seat it.
 use super::*;
 use crate::sessions::launch_plan;
+pub use launch_plan::agent_of_model;
 pub(super) use launch_plan::{attach, off_row, rows_for_staffing, take};
 
 #[derive(Clone, Copy)]
@@ -14,6 +15,38 @@ pub(crate) enum StaffFor<'a> {
 }
 
 impl StaffFor<'_> {
+    /// `agent start --read-only`: a role that writes is no answer to it, whatever the caller's side checked before.
+    fn check_read_only(self, role: &crate::roles::Role) -> Result<(), String> {
+        match self {
+            Self::Own(_, _, own) if own.read_only && role.writes => Err(format!(
+                "{} writes files, and --read-only asks for a seat that only reads. Nothing was started.",
+                role.name
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// The folder that the seat works in. `agent start` names it with its `--project`.
+    fn folder(self, task: &Task, path: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
+        let Self::Own(_, _, own) = self else {
+            return folder_of(task, path);
+        };
+        let Some(asked) = &own.project else {
+            return folder_of(task, path);
+        };
+        let asked = std::fs::canonicalize(asked).map_err(|e| e.to_string())?;
+        let named = task.worktrees.iter().find(|tree| asked.starts_with(tree));
+        let place = std::fs::canonicalize(&task.place).map_err(|e| e.to_string())?;
+        if named.is_none() && !asked.starts_with(place) {
+            return Err(format!(
+                "task {} belongs to {}: start it with this --project. Nothing was started.",
+                task.id,
+                task.place.display()
+            ));
+        }
+        folder_of(task, named.cloned().or(path))
+    }
+
     fn new_worktree(self) -> bool {
         matches!(self, Self::Own(_, _, own) if own.worktree)
     }
@@ -43,6 +76,7 @@ pub(crate) fn staff_plan(
         return Err(format!("task {} is closed", task.id));
     }
     let (role, pin) = planned_role(home, &ledger.try_place(&task.place)?, role, asked_kind)?;
+    purpose.check_read_only(&role)?;
     if let StaffFor::Keyed(_, key) | StaffFor::Own(_, key, _) = purpose
         && let Some(reply) = launch_plan::recover(registry, task, &role, key)?
     {
@@ -56,7 +90,7 @@ pub(crate) fn staff_plan(
             return Err(not_started(task, &waits));
         }
     }
-    let folder = folder_of(task, path)?;
+    let folder = purpose.folder(task, path)?;
     if purpose.new_worktree() && folder.is_some() {
         return Err(format!(
             "task {} has a worktree already; start the seat without --worktree",

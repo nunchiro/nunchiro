@@ -1334,6 +1334,11 @@ fn add_role(
     if !role.writes {
         m2.read_only = true;
     }
+    if core_chooses {
+        // The core reads the role itself. A default of the role that is passed on would count as the caller's choice.
+        m2.preset = Some(role.name.clone());
+        return Ok((role.name, role.skills.pins().count()));
+    }
     let at = args.iter().position(|s| s == "--").unwrap_or(args.len());
     let has = |flag: &str| args[..at].iter().any(|a| a == flag);
     let mut add = Vec::new();

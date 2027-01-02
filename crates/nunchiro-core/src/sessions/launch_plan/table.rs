@@ -4,7 +4,7 @@ use super::{
     Ask, Facts, Launch, Ledger, Level, ModelFacts, Place, Registry, Request, RouteDecision,
     RouteRefusal, Sessions, Task, Value, choose,
 };
-use crate::api::Session;
+use crate::api::{AgentKind, Session};
 use crate::ledger::Seat;
 use crate::roles::Role;
 use crate::staffing::choose::{Table, choose_from};
@@ -234,6 +234,13 @@ fn by_row(
     };
     out.rejected.extend(other.rejected);
     Err(out)
+}
+
+/// The agent that a start names for `model`, when one offers it by this name.
+pub fn agent_of_model(model: &str) -> Option<&'static str> {
+    let offers = |kind| super::super::check_model(kind, Some(model), None).is_ok();
+    let agents = [("claude", AgentKind::Claude), ("codex", AgentKind::Codex)];
+    agents.into_iter().find(|a| offers(a.1)).map(|a| a.0)
 }
 
 /// Writes the caller's own name and worktree into the start that `plan` reserved: `take` accepts only that exact start.

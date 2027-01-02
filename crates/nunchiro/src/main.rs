@@ -136,6 +136,10 @@ fn dispatch_early(home: &Path, args: &[String]) -> Option<Result<(), String>> {
         Some("life") => Some(life::run(home, &args[1..])),
         Some("hands") => Some(hands::run(home, &args[1..])),
         Some("hold") => Some(nunchiro_core::holder::main(home, &args[1..])),
+        // These work on the files of this Mac, whatever `--machine` says.
+        Some("store") if env::var_os("NUNCHIRO_MACHINE").is_some_and(|m| !m.is_empty()) => Some(
+            Err("the task database is local: run this on that Mac, without --machine".into()),
+        ),
         Some("store") if args.get(1).is_some_and(|a| a == "restore") => {
             let number = args.get(2).and_then(|n| n.parse().ok());
             Some(match (number, args.len()) {

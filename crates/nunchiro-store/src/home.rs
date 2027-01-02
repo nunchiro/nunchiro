@@ -128,9 +128,26 @@ pub fn put_back(home: &Path, number: u64, id: &str) -> Result<PutBack, String> {
     }
     let back = copies::put_back(&home.join(DATABASE), number, id)?;
     step("back");
+    keep_state(home, &back)?;
     restored(home, id, back.head)?;
     copies::restored(&home.join(DATABASE));
     Ok(back)
+}
+/// A state file that cannot be read goes beside the database of before, and is never written over.
+fn keep_state(home: &Path, back: &PutBack) -> Result<(), String> {
+    if known(home).is_ok() {
+        return Ok(());
+    }
+    let kept = back.kept.as_ref().and_then(|k| k.file_name()?.to_str());
+    let mut name = format!("{}.state", kept.unwrap_or("nunchiro.db.kept-0"));
+    let moved = (|| {
+        while there(&home.join(&name))? {
+            name.push_str("-1");
+        }
+        fs::rename(home.join(STATE), home.join(&name))?;
+        sync(home)
+    })();
+    moved.map_err(|e| said(&format!("{STATE} cannot be kept"), &e))
 }
 /// A restore began and did not end: the files of the database have other names already.
 pub fn half_restored(home: &Path) -> bool {

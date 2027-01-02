@@ -37,6 +37,11 @@ fn the_move_is_locked_until_everything_uses_the_database() {
     assert!(
         said(home, &["store", "restore", "1"]).contains("the move is not ready in this version")
     );
+    for command in [&["offer"][..], &["restore", "1"], &["prepare"]] {
+        let remote = [&["--machine", "other", "store"], command].concat();
+        let said = said(home, &remote);
+        assert!(said.contains("the task database is local"), "{said}");
+    }
     let offer = |session: Option<&str>| {
         let mut ask = Command::new(env!("CARGO_BIN_EXE_nunchiro"));
         ask.args(["store", "offer"]).env("NUNCHIRO_HOME", home);

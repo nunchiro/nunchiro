@@ -342,3 +342,15 @@ fn the_restore_that_is_stopped() {
     };
     let _ = put_back(Path::new(&home), 1, "store-2");
 }
+
+#[test]
+fn a_state_file_that_cannot_be_read_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = moved(dir.path()).home;
+    start(&home).unwrap().unwrap().copy_when_due().unwrap();
+    fs::write(home.join("store.state"), "{ damaged").unwrap();
+    let back = put_back(&home, 1, "store-2").unwrap();
+    let kept = crate::schema::beside(&back.kept.unwrap(), ".state");
+    assert_eq!(fs::read_to_string(kept).unwrap(), "{ damaged");
+    assert_eq!(start(&home).unwrap().unwrap().id(), "store-2");
+}

@@ -42,6 +42,7 @@ mod passwd; // V2.5-34 r2
 mod permissions; // ticket 252
 mod rc_update; // ticket 1082: the installed app updates itself (G2 for the official release)
 mod save; // v1a-68
+mod store_copy; // a refused start offers the last copy of the task database
 mod tray_watch; // idle CPU: the tray reads when the page hears a change
 #[path = "../../../crates/nunchiro/src/update_claims.rs"]
 #[allow(dead_code)] // the CLI reads the claims; the app only writes its own
@@ -1855,6 +1856,8 @@ fn main() {
             cli_install::about_info,        // ticket 262
             cli_install::cli_status,
             cli_install::cli_install,
+            store_copy::store_offer,
+            store_copy::store_restore,
             cli_install::diagnose_summary,
             cli_install::diagnose_bundle,
             rc_update::rc_update_check, // G2: refused unless this build updates itself

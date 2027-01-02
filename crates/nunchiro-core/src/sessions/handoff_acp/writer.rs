@@ -52,7 +52,7 @@ pub(crate) fn hand_launch(
             .args
             .retain(|arg| arg == crate::api::NO_MCP_ARG || arg == crate::api::READ_ONLY_ARG);
     }
-    let mut launch = handoff::handoff_launch_from_meta(sessions, start, meta, false, &all)?;
+    let mut launch = handoff::handoff_launch_from_meta(sessions, start, meta, false, &all, false)?;
     // The clamp read the old writer alone: a lead that runs lower decides.
     let ceiling = handoff::source_permission_ceiling(sessions, &all, from)?;
     if let Some((_, mode)) = lead

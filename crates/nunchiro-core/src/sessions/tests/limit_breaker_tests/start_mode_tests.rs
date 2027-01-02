@@ -184,6 +184,118 @@ fn handoff_words(
 }
 
 #[test]
+fn user_handoff_keeps_a_full_access_project_lead_without_a_footer() {
+    use crate::sessions::handoff::{
+        handoff_authority, handoff_launch_from_meta, source_permission_ceiling,
+    };
+    use AgentKind::{Claude, Codex};
+    let t = Tree::on(Some(crate::accounts::Agent::Codex));
+    t.stores(Claude, FullAccess);
+    t.stores(Codex, FullAccess);
+    let id = t
+        .start(None, claude_start(&t.project, &[]), |_| ())
+        .unwrap()
+        .id;
+    t.argv(&id);
+    let user_mode = || {
+        let core = t.core();
+        let start = StartSession {
+            kind: Codex,
+            ..claude_start(&t.project, &[])
+        };
+        let launch =
+            handoff_launch_from_meta(&core, start, &core.entries[&id].meta, true, &[], true)
+                .unwrap();
+        handoff_authority(&core, &[], &id, &launch)
+            .unwrap()
+            .permission_ceiling
+    };
+    assert_eq!(user_mode(), Auto);
+    t.coordinates(&id);
+    assert_eq!(user_mode(), FullAccess);
+    // Staffing by an agent still uses the ordinary ceiling.
+    assert_eq!(
+        source_permission_ceiling(&t.core(), &[], &id).unwrap(),
+        Auto
+    );
+    t.core().entries.get_mut(&id).unwrap().observer.mode = Some(Ask);
+    assert_eq!(user_mode(), Ask);
+    t.core().entries.get_mut(&id).unwrap().observer.mode = None;
+    let new = session_in(handoff_send(
+        &t.core,
+        None,
+        &id,
+        Codex,
+        None,
+        "go on",
+        (None, None),
+    ))
+    .unwrap();
+    assert_eq!(loudest(Codex, &t.argv(&new.id)), Some(FullAccess));
+    set_allow_full(&mut t.core(), false);
+    assert_eq!(user_mode(), Auto);
+}
+
+#[test]
+fn handoff_keeps_the_asking_mode_typed_at_start() {
+    use crate::sessions::handoff::source_permission_ceiling;
+    use AgentKind::{Claude, Codex};
+    let t = Tree::on(Some(crate::accounts::Agent::Codex));
+    t.stores(Claude, FullAccess);
+    t.stores(Codex, FullAccess);
+    let mut modes = vec![];
+    for (kind, args) in [
+        (Claude, &["--permission-mode", "manual"][..]),
+        (Claude, &["--permission-mode", "plan"]),
+        (Codex, &["-a", "on-request", "-s", "workspace-write"]),
+        (Codex, &["-a", "untrusted"]),
+    ] {
+        let start = StartSession {
+            kind,
+            ..claude_start(&t.project, args)
+        };
+        let id = t.start(None, start, |_| ()).unwrap().id;
+        let mode = || source_permission_ceiling(&t.core(), &[], &id).unwrap();
+        let live = mode();
+        t.end(&id);
+        modes.push((live, mode()));
+    }
+    assert_eq!(modes, [(Ask, Ask); 4]);
+}
+
+#[test]
+fn handoff_keeps_manual_after_project_answers_are_turned_off() {
+    use super::super::acp_perm_mode_tests::wait_step;
+    use crate::sessions::handoff::source_permission_ceiling;
+    let t = with_acp();
+    t.stores(AgentKind::Acp, Own);
+    t.core().permission_answers(&t.project, true).unwrap();
+    let start = StartSession {
+        kind: AgentKind::Acp,
+        ..claude_start(&t.project, &["fake"])
+    };
+    let id = t.start(None, start, |_| ()).unwrap().id;
+    let mode = || source_permission_ceiling(&t.core(), &[], &id).unwrap();
+    wait_step(
+        &mut t.core(),
+        |c| c.entries[&id].observer.mode == Some(Auto),
+        "answers active",
+    );
+    assert_eq!(mode(), Auto);
+    t.core().permission_answers(&t.project, false).unwrap();
+    wait_step(
+        &mut t.core(),
+        |c| c.entries[&id].observer.mode == Some(Ask),
+        "answers off",
+    );
+    let live = mode();
+    t.end(&id);
+    let ended = mode();
+    t.reopen(|_| ());
+    assert_eq!([live, ended, mode()], [Ask; 3]);
+}
+
+#[test]
 fn handoff_from_ended_acp_uses_the_last_effective_mode() {
     use super::super::acp_perm_mode_tests::wait_step;
     use AgentKind::{Acp, Claude, Codex};
@@ -323,7 +435,8 @@ fn handoff_new_session_uses_the_givers_mode() {
                         ..t.talk(to)
                     };
                     let giver = &core.entries["giver"].meta;
-                    let launch = handoff_launch_from_meta(core, start, giver, true, all).unwrap();
+                    let launch =
+                        handoff_launch_from_meta(core, start, giver, true, all, true).unwrap();
                     let auth = handoff_authority(core, all, "giver", &launch).unwrap();
                     (launch, auth)
                 };
@@ -1215,7 +1328,7 @@ fn other_agents_start_as_before() {
             let core = t.core();
             let from = core.entries[&from].meta.clone();
             let start = t.talk(kind);
-            crate::sessions::handoff::handoff_launch_from_meta(&core, start, &from, true, &[])
+            crate::sessions::handoff::handoff_launch_from_meta(&core, start, &from, true, &[], true)
         };
         let launch = launch.unwrap().prepare().unwrap();
         assert_eq!(t.mode(&launch), FullAccess, "{kind:?}, a hand-off back");

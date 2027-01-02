@@ -311,6 +311,7 @@ pub(super) fn handoff_target_for_item(
                 &meta,
                 e.meta.reach.is_none_or(|r| r.hands),
                 all,
+                true,
             )?;
             launch.goes_on_from(sessions, &e.meta.id, false);
             return Ok((conversation, Err(Box::new(launch))));
@@ -335,7 +336,7 @@ pub(super) fn handoff_target_for_item(
         account: last.and_then(|m| m.account).filter(|_| !acp),
         permission_mode: None,
     };
-    let mut launch = handoff_launch_from_meta(sessions, start, &meta, true, all)?;
+    let mut launch = handoff_launch_from_meta(sessions, start, &meta, true, all, true)?;
     // The same folder or worktree as the session handed off from.
     launch.resume_cwd = Some(meta.cwd.clone()).filter(|c| c.is_dir());
     Ok((conversation, Err(Box::new(launch))))
@@ -502,9 +503,23 @@ pub(super) fn source_permission_ceiling(
     all: &[crate::ledger::Task],
     id: &str,
 ) -> Result<PermissionChoice, String> {
+    start_ceiling(sessions, all, id, None)
+}
+
+fn start_ceiling(
+    sessions: &Sessions,
+    all: &[crate::ledger::Task],
+    id: &str,
+    user_target: Option<AgentKind>,
+) -> Result<PermissionChoice, String> {
     let entry = sessions.entries.get(id).ok_or("session not found")?;
     let stated = entry_stated_permission_choice(entry);
     let full = entry.meta.start_mode == Some(PermissionChoice::FullAccess);
+    let leads = || {
+        let ledger = crate::ledger::Ledger::open(&sessions.home).load_snapshot();
+        let linked = entry.linked.as_deref();
+        super::seats::is_project_lead(sessions, id, &entry.meta.project, linked, &ledger)
+    };
     let mode = if entry.meta.kind == AgentKind::Claude
         && entry.meta.start_mode == Some(PermissionChoice::Ask)
         && entry.observer.mode.is_none()
@@ -531,6 +546,15 @@ pub(super) fn source_permission_ceiling(
             .reduce(clamp_permission_choice)
             .or(start)
             .or(stated)
+    } else if user_target == Some(AgentKind::Codex)
+        && entry.meta.kind == AgentKind::Claude
+        && full
+        && entry.observer.mode.is_none()
+        && !entry.observer.dont_ask
+        && super::settings::allow_full_access(&sessions.settings, &sessions.home)
+        && leads()
+    {
+        Some(PermissionChoice::FullAccess)
     } else if entry.meta.kind == AgentKind::Codex && entry.meta.start_mode.is_none() {
         stated
     } else {
@@ -551,6 +575,16 @@ pub(super) fn source_permission_ceiling(
     }
     if let Some(choice) = stated {
         cap = clamp_permission_choice(cap, choice);
+    }
+    if let (None, Some(args)) = (entry.observer.mode, &entry.launch) {
+        // Only a named footer establishes dontAsk. Keep the typed limits beside it.
+        let mut words = super::launch::before_prompt(entry.meta.kind, args).to_vec();
+        if entry.meta.kind == AgentKind::Claude {
+            crate::caps::strip_bypass(&mut words, PermissionChoice::Auto);
+        }
+        if let Some(typed) = crate::caps::stated_mode(entry.meta.kind, &[&words]) {
+            cap = clamp_permission_choice(cap, typed);
+        }
     }
     if let Some(strict) = entry
         .acp
@@ -697,6 +731,7 @@ pub(super) fn handoff_launch_from_meta(
     meta: &Session,
     allow_carried_hands: bool,
     all: &[crate::ledger::Task],
+    user: bool,
 ) -> Result<Launch, String> {
     let source_ro = source_is_read_only(sessions, all, &meta.id);
     if source_ro {
@@ -718,7 +753,7 @@ pub(super) fn handoff_launch_from_meta(
             AgentKind::Acp | AgentKind::Shell => {}
         }
     }
-    let ceiling = source_permission_ceiling(sessions, all, &meta.id)?;
+    let ceiling = start_ceiling(sessions, all, &meta.id, user.then_some(start.kind))?;
     let clamped_local =
         source_ro || crate::caps::rank(ceiling) < crate::caps::rank(PermissionChoice::FullAccess);
     let mut launch = sessions
@@ -1299,7 +1334,7 @@ pub(super) fn handoff_authority(
     from: &str,
     launch: &Launch,
 ) -> Result<HandoffAuthority, String> {
-    let permission_ceiling = source_permission_ceiling(sessions, all, from)?;
+    let permission_ceiling = start_ceiling(sessions, all, from, Some(launch.start.kind))?;
     let allow_full_access = super::settings::allow_full_access(&sessions.settings, &sessions.home);
     let stored = sessions
         .settings

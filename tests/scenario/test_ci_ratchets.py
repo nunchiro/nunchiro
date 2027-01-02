@@ -72,7 +72,8 @@ class Wired(unittest.TestCase):
         # the merge queue runs the web job on the tree that lands; a pull request's own run only repeated it
         ready = ("needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true'"
                  " && needs.changes.outputs.web_repeat != 'true'")
-        self.assertEqual(self.cond(self.job("web")), f"!cancelled() && {ready} && needs.watch-web.outputs.result != 'ok'")
+        self.assertEqual(self.cond(self.job("web")), f"!cancelled() && {ready} && needs.watch-web.outputs.result != 'ok'"
+                         " && needs.watch-web.outputs.result != 'red'")
         self.assertNotIn("id: webtests", self.job("changes"))
         self.assertNotRegex(self.job("gate"), r"changes\.outputs\.web\b(?!_)")
         self.assertNotRegex(self.job("changes").split("\n    steps:", 1)[0], r"\n      web:")
@@ -373,9 +374,36 @@ class Wired(unittest.TestCase):
         self.assertIn("\n    runs-on: ubuntu-latest\n", idle)
         self.assertEqual([l.split(" #")[0] for l in re.search(r"\n    permissions:\n((?:      .*\n)+)", idle).group(1).splitlines()],
                          ["      contents: read", "      actions: read"])
-        # the whole hosted slot runs unless the MacBook's job finished green: its build, then its tests, then the copies
-        self.assertTrue(self.cond(self.job("rust-build")).endswith("&& needs.watch-rust.outputs.result != 'ok'"))
+        # the whole hosted slot runs unless the MacBook's job finished green or a test failed there: its build, then its tests, then the copies
+        self.assertTrue(self.cond(self.job("rust-build")).endswith(
+            "&& needs.watch-rust.outputs.result != 'ok' && needs.watch-rust.outputs.result != 'red'"))
         self.assertEqual(needs["rust-build"], "[changes, route, watch-rust]")
+
+    def test_a_test_that_failed_on_the_macbook_is_red_in_the_gate(self):
+        red = ("success", "red")
+        idle = {"rust-build": "skipped", "rust-test": "skipped", "app": "skipped", "web": "skipped"}
+        for watch, slot in (("watch-rust", ("rust-build", "rust-test")), ("watch-web", ("web",))):
+            # the hosted slot was skipped for it, and that is no pass, whatever the other outputs say
+            self.assertFalse(self.gate({watch: red, **{job: "skipped" for job in slot}}), watch)
+            self.assertFalse(self.gate({watch: red}), watch)
+            for flag in ("docs_only", "web_only", "web_repeat", "tested", "queued"):
+                for event in ("merge_group", "push", "pull_request"):
+                    self.assertFalse(self.gate({**idle, watch: red}, event=event, ready="false", **{flag: "true"}), f"{watch} {flag} {event}")
+        self.assertFalse(self.gate({**idle, "app": "success", "watch-rust": ("success", "ok"), "watch-web": red}))
+        self.assertTrue(self.gate({**idle, "app": "success", "watch-rust": ("success", "ok"), "watch-web": ("success", "ok")}))
+
+    def test_the_watcher_knows_each_test_step_by_its_name(self):
+        # A step that is renamed here only would fall back to a hosted run again, and nobody would see why.
+        watch = (ROOT / ".github/scripts/mac-watch.sh").read_text()
+        known = json.loads(re.search(r"^tests='(\[.*?\])'$", watch, re.M | re.S).group(1))
+        names = []
+        for job in ("rust-build", "web"):
+            for step in self.steps(self.job(job)):
+                name = re.match(r"(?:name|run): (.*?)(?: #.*)?\n", step)
+                if name and re.search(r"nextest run|web-core\.sh|check-cli-docs\.sh|scenario-tests\.sh", name.group(1)):
+                    names.append(name.group(1) if step.startswith("name") else f"Run {name.group(1)}")
+        self.assertEqual(known, names)
+        self.assertEqual(len(known), 4)
 
     def test_the_gate_takes_the_macbook_s_rust_slot_only_whole(self):
         ok, fallback = ("success", "ok"), ("success", "fallback")
@@ -557,8 +585,10 @@ class Wired(unittest.TestCase):
                  " && needs.changes.outputs.web_only != 'true' && needs.changes.outputs.tested != 'true'")
         web = ("needs.changes.outputs.ready == 'true'"
                " && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_repeat != 'true'")
-        self.assertEqual(self.cond(self.job("rust-build")), f"!cancelled() && {build} && needs.watch-rust.outputs.result != 'ok'")
-        self.assertEqual(self.cond(self.job("web")), f"!cancelled() && {web} && needs.watch-web.outputs.result != 'ok'")
+        self.assertEqual(self.cond(self.job("rust-build")), f"!cancelled() && {build} && needs.watch-rust.outputs.result != 'ok'"
+                         " && needs.watch-rust.outputs.result != 'red'")
+        self.assertEqual(self.cond(self.job("web")), f"!cancelled() && {web} && needs.watch-web.outputs.result != 'ok'"
+                         " && needs.watch-web.outputs.result != 'red'")
         # unset or `off`: no routing job, so no MacBook job and no watcher
         self.assertEqual(self.cond(self.job("route")),
                          "github.event_name == 'merge_group' && vars.QUEUE_MAC_JOBS != '' && vars.QUEUE_MAC_JOBS != 'off'")

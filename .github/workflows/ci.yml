@@ -180,7 +180,7 @@ jobs:
     if: >-
       !cancelled() && needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true'
       && needs.changes.outputs.web_only != 'true' && needs.changes.outputs.tested != 'true'
-      && needs.watch-rust.outputs.result != 'ok'
+      && needs.watch-rust.outputs.result != 'ok' && needs.watch-rust.outputs.result != 'red'
     runs-on: macos-latest
     timeout-minutes: 75
     # One list for this job and `rust-mac`; the steps with `runner.environment == 'self-hosted'` run on the MacBook
@@ -576,7 +576,7 @@ jobs:
     if: >-
       !cancelled() && needs.changes.outputs.ready == 'true'
       && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_repeat != 'true'
-      && needs.watch-web.outputs.result != 'ok'
+      && needs.watch-web.outputs.result != 'ok' && needs.watch-web.outputs.result != 'red'
     runs-on: macos-latest
     timeout-minutes: 45
     steps: &web_steps
@@ -697,7 +697,8 @@ jobs:
   # The MacBook twins of the Rust slot and of `web`: the same steps on the self-hosted runner, in merge-queue runs only.
   # `rust-mac` is `rust-build`'s list, whose MacBook-only step then runs both test partitions in the same work folder.
   # These are the only jobs with a self-hosted `runs-on`, and no `runs-on` in this file is an expression. Nothing may
-  # need them (see `gate`): each has a watcher, and the hosted job runs unless the watcher saw this one finish green.
+  # need them (see `gate`): each has a watcher, and the hosted job runs unless the watcher saw this one finish green or fail
+  # in a test.
   rust-mac:
     needs: [changes, route, watch-idle]
     if: >-
@@ -705,7 +706,7 @@ jobs:
       && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'
       && needs.watch-idle.outputs.free == 'true'
     runs-on: [self-hosted, macOS, ARM64, nunchiro-queue-mac, nunchiro-queue-mac-rust]
-    continue-on-error: true # its failure only sends the slot to macos-latest; it must not colour the run
+    continue-on-error: true # its watcher says what a failure means; it must not colour the run
     timeout-minutes: 45
     steps: *rust_build_steps
 
@@ -718,10 +719,11 @@ jobs:
     steps: *web_steps
 
   # One watcher per MacBook job, on a GitHub-hosted Linux runner, reading once a minute: `ok` only when that job finished green with its
-  # `mac-done` step; `fallback` when it was not picked up 180 s after the decision, ended any other way, ran past the
-  # cap (45 and 30 minutes) or could not be read. Anything but `ok`, a failed or stopped watcher included, runs the
-  # hosted job: for Rust the whole hosted slot, the build and both partitions, so a real failure on the MacBook is
-  # red there again, and only a failure of the MacBook itself turns green, through a full hosted run.
+  # `mac-done` step; `red` when a test step of either MacBook job failed: no hosted job repeats it and `gate` fails,
+  # because a repeat seldom made such a run green; `fallback` when it was not picked up 180 s after the
+  # decision, ended any other way, ran past the cap (45 and 30 minutes) or could not be read. Anything else, a failed or
+  # stopped watcher included, runs the hosted job: for Rust the whole hosted slot, the build and both partitions, so a
+  # failure of the MacBook itself turns green only through a full hosted run.
   watch-rust:
     needs: [changes, route, watch-idle]
     if: >-
@@ -898,7 +900,7 @@ jobs:
   # `watch-web` pass with any result: they only choose where a job runs, and when one fails the hosted job runs and is
   # judged here. `rust-build` may be skipped when `watch-rust` said `ok`, and `rust-test` with it (the MacBook's job
   # built and ran both partitions; never the tests alone), and `web` when `watch-web` did (the MacBook's job finished
-  # green). The other allowed skips: `app` when `changes` said no app
+  # green). A watcher's `red` (a test failed on the MacBook) fails this check whatever else passed. The other allowed skips: `app` when `changes` said no app
   # input changed, `rust-build`, `rust-test` and `web` when `changes` said only safe docs changed, and `rust-build` and
   # `rust-test` when it said only window code and tests no Rust file reads changed, and the macOS jobs on a pull request
   # without the `ready-ci` label: the merge queue runs them on the tree
@@ -932,7 +934,8 @@ jobs:
             | .changes.outputs.queued as $queued | .changes.outputs.web_repeat as $webrepeat
             | ."watch-rust".outputs.result as $macrust | ."watch-web".outputs.result as $macweb
             | ."runner-1".outputs as $r1 | ."runner-2".outputs as $r2 | . as $n
-            | {"rust-build": "build", "rust-test": "test", "app": "app", "web": "web"} as $slot | all(to_entries[];
+            | {"rust-build": "build", "rust-test": "test", "app": "app", "web": "web"} as $slot
+            | $macrust != "red" and $macweb != "red" and all(to_entries[];
             .value.result == "success" or (.key == "app" and .value.result == "skipped" and $app == "false")
             or .key == "route" or .key == "watch-idle" or .key == "watch-rust" or .key == "watch-web"
             or .key == "runner-1" or .key == "runner-2" or (.key | test("^(rust-build|rust-test|app|web)-[23]$"))

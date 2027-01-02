@@ -37,6 +37,10 @@ fn take(
 }
 
 /// None: the old files count. An error: neither counts for certain, so refuse, change nothing and say it.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the saving functions are its first callers")
+)]
 pub(crate) fn of(home: &Path) -> Result<Option<Arc<Store>>, String> {
     take(home, place::open)
 }
@@ -150,7 +154,11 @@ pub fn move_home(home: &Path, half: &str) -> Result<Counts, String> {
         _ => return Err("usage: nunchiro store prepare|finish|restore <number>".into()),
     };
     let _lock = lock(home)?.map_err(|_| "a core runs on this home: stop it first")?;
-    let sessions = store::load(home)?.into_iter().map(|s| s.project).collect();
+    let sessions = store::load_all(home)?.0;
+    let sessions = sessions
+        .iter()
+        .filter_map(|s| s.project.to_str().map(String::from))
+        .collect();
     let old = OldFiles {
         home: home.into(),
         user: std::env::var("HOME").map_err(|_| "HOME is not set")?,

@@ -1,7 +1,20 @@
 //! The saved state in memory. A copy shares everything that a save did not change.
-use crate::form::Projects;
+use crate::{form::Projects, schema};
 use rusqlite::{Connection, params};
 use std::{collections::BTreeMap, sync::Arc};
+
+/// From `complete_from` to the head each number stands once, as a change or as words, none is higher, and each change has the
+/// row of its save. Below that the limits of the history took rows away.
+const HISTORY: &str = "
+WITH m AS (SELECT (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'head') AS head,
+    (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'save') AS saves,
+    (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'complete_from') AS first),
+  given AS (SELECT n FROM change UNION ALL SELECT n FROM words)
+SELECT (SELECT count(*) FROM given WHERE n >= first) = head - first + 1
+  AND (SELECT count(*) = count(DISTINCT n) AND coalesce(max(n), 0) <= head FROM given)
+  AND NOT EXISTS (SELECT 1 FROM record WHERE n > head)
+  AND NOT EXISTS (SELECT 1 FROM change WHERE save NOT IN (SELECT id FROM save))
+  AND NOT EXISTS (SELECT 1 FROM save WHERE id > saves) FROM m";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
@@ -92,6 +105,20 @@ impl State {
     }
     pub(crate) fn numbers(&self) -> (i64, i64, i64) {
         (self.n, self.saves, self.token)
+    }
+    /// The one check of a start and of a copy, with the id of the store: what passes here opens. Inside one transaction.
+    pub(crate) fn checked(db: &Connection) -> Result<(String, Self), String> {
+        schema::healthy(db)?;
+        let sql = |e| schema::plain("the task database cannot be opened", &e);
+        let strays = db.prepare("PRAGMA foreign_key_check");
+        if strays.and_then(|mut s| s.exists([])).map_err(sql)? {
+            return Err("the task database names a project that it does not hold".into());
+        }
+        let found = (schema::id(db).map_err(sql)?, Self::load(db).map_err(sql)?);
+        if !db.query_row(HISTORY, [], |r| r.get(0)).map_err(sql)? {
+            return Err("the numbers of the history of the task database do not fit".into());
+        }
+        Ok(found)
     }
     /// Inside one transaction, so that the records belong to the numbers.
     pub(crate) fn load(db: &Connection) -> rusqlite::Result<Self> {

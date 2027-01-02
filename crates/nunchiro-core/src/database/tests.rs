@@ -7,7 +7,7 @@ fn home() -> (tempfile::TempDir, PathBuf) {
     fs::create_dir(&home).unwrap();
     fs::write(
         home.join("ledger.json"),
-        r#"{"version":2,"next":2,"tasks":[{"id":"t1","place":""}]}"#,
+        r#"{"version":1,"next":2,"tasks":[{"id":"t1","place":""}]}"#,
     )
     .unwrap();
     (dir, home)
@@ -133,4 +133,49 @@ fn a_damaged_database_stops_the_start_and_the_named_copy_comes_back() {
     assert!(store.id() != id && store.read().get("task", "t1").is_some());
     drop(store);
     stop(&home);
+}
+
+/// A copy becomes the database, so an agent must not write one either. Before and after the files are there.
+#[test]
+fn copies_and_kept_files_have_the_protection_of_the_database() {
+    use crate::{
+        api::AgentKind,
+        rights_files::find,
+        sandbox::daily::{DailyLock, daily_lock_policy},
+    };
+    let (_dir, home) = home();
+    let home = home.canonicalize().unwrap();
+    let names = [
+        "nunchiro.db",
+        "nunchiro.db-wal",
+        "nunchiro.db-shm",
+        "nunchiro.db.lock",
+        "nunchiro.db.kept-5",
+        "nunchiro.db.kept-5-wal",
+        "nunchiro.db.copies/00000001-5.db.gz",
+        "nunchiro.db.copies/moving",
+    ];
+    let unseen = |home: &Path| -> Vec<&str> {
+        let all = names.into_iter();
+        all.filter(|n| find(home, &home.join(n)).is_none())
+            .collect()
+    };
+    assert!(unseen(&home).is_empty(), "no file yet: {:?}", unseen(&home));
+    fs::create_dir(home.join("nunchiro.db.copies")).unwrap();
+    assert!(
+        unseen(&home).is_empty(),
+        "the folder only: {:?}",
+        unseen(&home)
+    );
+    for name in names {
+        fs::write(home.join(name), "x").unwrap();
+    }
+    assert!(unseen(&home).is_empty(), "{:?}", unseen(&home));
+    assert!(find(&home, &home.join("notes.txt")).is_none());
+
+    let spec = DailyLock::for_home(&home, AgentKind::Codex, None, None, vec![]);
+    let policy = daily_lock_policy(&spec).unwrap();
+    let rule = format!("(prefix \"{}\")", home.join("nunchiro.db").display());
+    let denied = |l: &str| l.starts_with("(deny file-write* file-link") && l.contains(&rule);
+    assert!(policy.lines().any(denied), "{policy}");
 }

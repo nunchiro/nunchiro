@@ -1,13 +1,17 @@
 //! The compressed copies beside the database: when one is made, which ones stay, and the way back from one.
 //!
 //! They stand in `<database>.copies` as `<number>-<unix milliseconds>.db.gz`. The number gives the order: a clock can go back.
-use crate::{Store, check_copy, restore, schema};
+use crate::{Store, check_copy, home::step, restore, schema};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use std::{
     collections::BTreeSet,
+    ffi::CString,
     fs::{self, File, OpenOptions},
-    io,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    io::{self, Write},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{DirBuilderExt, OpenOptionsExt},
+    },
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -16,6 +20,8 @@ const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
 /// So long after the oldest copy that stands each hour, then each day. The oldest is the last one of the first day.
 const HOURLY: i64 = 14 * DAY;
+/// Holds the time in the name of what is kept, from before the first rename until the new database has its name.
+const MOVING: &str = "moving";
 const NEWEST: usize = 24;
 /// Besides the newest: the last copy of each of so many days that have one.
 const DAYS: usize = 30;
@@ -30,6 +36,8 @@ pub struct StoreCopy {
 /// What `put_back` did. The caller now writes the new id and the head into its own state.
 #[derive(Debug, PartialEq)]
 pub struct PutBack {
+    /// The time of the copy.
+    pub at: i64,
     pub head: i64,
     /// Where the database of before stands now, with its log beside it. Nothing removes it.
     pub kept: Option<PathBuf>,
@@ -63,17 +71,55 @@ fn now() -> i64 {
 fn folder(db: &Path) -> PathBuf {
     schema::beside(db, ".copies")
 }
+fn there(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        found => found.map(|_| true),
+    }
+}
+/// The free bytes of the disk that holds this folder.
+#[allow(clippy::unnecessary_cast)] // the types differ between macOS and Linux
+fn spare(folder: &Path) -> io::Result<u64> {
+    #[cfg(test)]
+    if let Some(left) = crate::tests::copies::LEFT.get() {
+        return Ok(left);
+    }
+    let path = CString::new(folder.as_os_str().as_bytes())?;
+    let mut found: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: both pointers are to live locals; statvfs writes only `found`.
+    if unsafe { libc::statvfs(path.as_ptr(), &mut found) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(found.f_bavail as u64 * found.f_frsize as u64)
+}
+/// Asked before the work, so that a full disk never looks like a damaged copy.
+fn room(folder: &Path, what: &str, need: u64) -> Result<(), String> {
+    let left = spare(folder).map_err(said("the free space cannot be read"))?;
+    let mb = |n: u64| n.div_ceil(1 << 20);
+    (left >= need).then_some(()).ok_or_else(|| {
+        let (need, left) = (mb(need), left >> 20);
+        format!("not enough space {what}: it needs {need} MB, {left} MB are free")
+    })
+}
 
-/// All copies of this database, the newest first. Nothing is opened.
+/// All copies of this database, the newest first. Nothing is opened. A link in the place of the folder is refused here, so
+/// before anything is offered or cleaned.
 pub fn copies(db: &Path) -> Result<Vec<StoreCopy>, String> {
     let io = said("the copies of the task database cannot be listed");
     let mut all = vec![];
-    let entries = match fs::read_dir(folder(&schema::real(db)?)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(all),
-        entries => entries.map_err(&io)?,
-    };
-    for entry in entries {
-        let path = entry.map_err(&io)?.path();
+    let folder = folder(&schema::real(db)?);
+    if !there(&folder).map_err(&io)? {
+        return Ok(all);
+    }
+    if !fs::symlink_metadata(&folder).map_err(&io)?.is_dir() {
+        return Err("the folder of the copies is a link or no folder".into());
+    }
+    for entry in fs::read_dir(folder).map_err(&io)? {
+        let entry = entry.map_err(&io)?;
+        if !entry.file_type().map_err(&io)?.is_file() {
+            continue;
+        }
+        let path = entry.path();
         let name = path.file_name().and_then(|n| n.to_str());
         let parts = name.and_then(|n| n.strip_suffix(".db.gz")?.split_once('-'));
         if let Some((number, at)) = parts
@@ -105,12 +151,14 @@ pub(crate) fn too_many(all: &[StoreCopy]) -> Vec<&StoreCopy> {
 
 /// The two side files of one piece of work; what a stop left of them goes first.
 struct Work {
+    folder: PathBuf,
     db: PathBuf,
     packed: PathBuf,
 }
 impl Work {
     fn at(folder: &Path) -> Self {
         let work = Self {
+            folder: folder.into(),
             db: folder.join("work.db"),
             packed: folder.join("work.gz"),
         };
@@ -127,15 +175,32 @@ impl Work {
         io::copy(&mut old_file(&self.db)?, &mut new)?;
         new.finish()?.sync_all()
     }
-    /// The end of the packed file holds a checksum, so a damaged one is an error here.
-    fn unpack(&self, from: &Path) -> Result<(String, i64), String> {
+    /// `times`: how often its size is needed in all. The packed file is read once to its end first: the checksum there finds
+    /// damage, and every later error is one of this Mac and not of the copy.
+    fn unpack(&self, from: &Path, times: u64) -> Result<(String, i64), Bad> {
         remove(&self.db);
-        let unpack = || {
-            let mut old = GzDecoder::new(old_file(from)?);
-            io::copy(&mut old, &mut new_file(&self.db)?)
-        };
-        unpack().map_err(said("the copy cannot be unpacked"))?;
-        check_copy(&self.db)
+        let stop = |what| move |e| Bad::Stop(said(what)(e));
+        let open = || old_file(from).map_err(stop("the copy cannot be opened"));
+        let size = io::copy(&mut GzDecoder::new(open()?), &mut io::sink());
+        let size = size.map_err(|_| Bad::Damaged)?;
+        room(&self.folder, "for the copy", size * times + (1 << 20)).map_err(Bad::Stop)?;
+        let mut new = new_file(&self.db).map_err(stop("the copy cannot be unpacked"))?;
+        let done = io::copy(&mut GzDecoder::new(open()?), &mut new);
+        done.map_err(stop("the copy cannot be unpacked"))?;
+        check_copy(&self.db).map_err(|_| Bad::Damaged)
+    }
+}
+/// Only a damaged copy may be passed over for an older one.
+enum Bad {
+    Damaged,
+    Stop(String),
+}
+impl From<Bad> for String {
+    fn from(bad: Bad) -> Self {
+        match bad {
+            Bad::Damaged => "the copy is damaged".into(),
+            Bad::Stop(why) => why,
+        }
     }
 }
 impl Drop for Work {
@@ -165,9 +230,12 @@ impl Store {
             return Err(format!("the folder of the copies cannot be made: {why}"));
         }
         let work = Work::at(&folder);
+        let size = ["", "-wal"].map(|end| fs::metadata(schema::beside(&self.path, end)));
+        let size: u64 = size.into_iter().flatten().map(|m| m.len()).sum();
+        room(&folder, "for a copy of the task database", size * 2)?;
         let head = self.copy(&work.db)?;
         work.pack().map_err(said("the copy cannot be packed"))?;
-        if work.unpack(&work.packed)? != (self.id().into(), head) {
+        if work.unpack(&work.packed, 1)? != (self.id().into(), head) {
             return Err("the packed copy is not the database".into());
         }
         let number = all.first().map_or(1, |c| c.number + 1);
@@ -185,7 +253,7 @@ impl Store {
 }
 
 /// The newest copy that can really be put back, to show its date when the database cannot be opened. It changes nothing in the
-/// database. An error also when a running core has the database: then there is nothing to put back.
+/// database. An error also when a running core has the database, and when space is missing: an older copy is no answer to that.
 pub fn newest_good(db: &Path) -> Result<Option<StoreCopy>, String> {
     let db = schema::real(db)?;
     let all = copies(&db)?;
@@ -195,7 +263,14 @@ pub fn newest_good(db: &Path) -> Result<Option<StoreCopy>, String> {
     let _owner = schema::own(&db)?;
     replaceable(&db)?;
     let work = Work::at(&folder(&db));
-    Ok(all.into_iter().find(|c| work.unpack(&c.path).is_ok()))
+    for copy in all {
+        match work.unpack(&copy.path, 2) {
+            Ok(_) => return Ok(Some(copy)),
+            Err(Bad::Damaged) => {}
+            Err(stop) => return Err(stop.into()),
+        }
+    }
+    Ok(None)
 }
 
 /// An older app must not take the work of a newer one away.
@@ -217,7 +292,7 @@ pub fn put_back(db: &Path, number: u64, id: &str) -> Result<PutBack, String> {
     let copy = copies(&db)?.into_iter().find(|c| c.number == number);
     let copy = copy.ok_or("this copy is not there any more")?;
     let work = Work::at(&folder(&db));
-    work.unpack(&copy.path)?;
+    work.unpack(&copy.path, 2)?;
     let new = folder(&db).join("restored.db");
     remove(&new);
     let head = restore(&work.db, &new, id)?;
@@ -226,28 +301,56 @@ pub fn put_back(db: &Path, number: u64, id: &str) -> Result<PutBack, String> {
         let kept = aside(&db)?;
         fs::rename(&new, &db)?;
         sync_folder(&db)?;
+        // One that stays is no fault: it counts only while there is no database.
+        let _ = fs::remove_file(folder(&db).join(MOVING));
         Ok(kept)
     };
     let kept = moved().map_err(said("the restored database did not get its name"));
     let kept = kept.inspect_err(|_| remove(&new))?;
-    Ok(PutBack { head, kept })
+    let at = copy.at;
+    Ok(PutBack { at, head, kept })
 }
 /// The file goes first: a stop in the middle leaves no database, and never a new one beside an old log, which SQLite would
-/// play into it.
+/// play into it. The next try goes on under the same name, because the log holds saves that the file does not have yet.
 fn aside(db: &Path) -> io::Result<Option<PathBuf>> {
-    let there = |path: &Path| fs::symlink_metadata(path).is_ok();
+    let name = |at: i64| schema::beside(db, &format!(".kept-{at}"));
     let ends = ["", "-wal", "-shm"];
-    let free = |at: &PathBuf| !ends.iter().any(|end| there(&schema::beside(at, end)));
-    let names = (now()..).map(|at| schema::beside(db, &format!(".kept-{at}")));
-    let to = names.into_iter().find(free).expect("numbers do not end");
-    let mut kept = None;
-    for end in ends {
-        match fs::rename(schema::beside(db, end), schema::beside(&to, end)) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
-            Ok(()) => kept = Some(to.clone()),
+    let any = |of: &Path| -> io::Result<bool> {
+        let all: io::Result<Vec<bool>> = ends
+            .iter()
+            .map(|end| there(&schema::beside(of, end)))
+            .collect();
+        Ok(all?.contains(&true))
+    };
+    let mark = folder(db).join(MOVING);
+    let begun = fs::read_to_string(&mark)
+        .ok()
+        .and_then(|at| at.parse().ok());
+    let to = match begun {
+        Some(at) if !there(db)? => name(at),
+        _ => {
+            let mut at = now();
+            while any(&name(at))? {
+                at += 1;
+            }
+            let _ = fs::remove_file(&mark);
+            let mut new = new_file(&mark)?;
+            new.write_all(at.to_string().as_bytes())?;
+            new.sync_all()?;
+            sync_folder(&mark)?;
+            name(at)
         }
+    };
+    for end in ends {
+        let (from, to) = (schema::beside(db, end), schema::beside(&to, end));
+        if there(&from)? {
+            if there(&to)? {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            fs::rename(from, to)?;
+        }
+        step(&format!("aside{end}"));
     }
     sync_folder(db)?;
-    Ok(kept)
+    Ok(any(&to)?.then_some(to))
 }

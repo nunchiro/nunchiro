@@ -7,6 +7,12 @@ use std::{collections::BTreeMap, io::Write, os::unix::fs::PermissionsExt};
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
 const T: i64 = 20_000 * DAY;
+/// The last number of `full`.
+const HEAD: i64 = 3;
+thread_local! {
+    /// The free bytes that the copies see, when a test sets them.
+    pub(crate) static LEFT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
 
 /// Every table, row by row, read without the store.
 fn dump(path: &Path) -> BTreeMap<String, Vec<String>> {
@@ -42,14 +48,28 @@ fn full(dir: &Path) -> (Store, PathBuf) {
     db.execute_batch(
         "INSERT INTO project VALUES ('p1', 'folder', '/p', '/p');
          INSERT INTO line VALUES ('task-archive.jsonl', 0, 'damaged', 1, 'p1', x'FF00');
-         INSERT INTO words VALUES (1, 1, 1, 'user', NULL, 'owner', 'task', 'a', 'note', 'Grüße', 1, NULL);
          INSERT INTO to_send VALUES ('e1', 0, 'legacy', 's1', 'line', 5, 'waiting', 0);",
     )
     .unwrap();
     drop(db);
     let store = Store::open(&path).unwrap();
     put(&store, "a", "one").unwrap();
-    put(&store, "b", "two").unwrap();
+    let said = store.save(&cause(), |t| {
+        t.put("task", "b", 0, None, "\"two\"".into())?;
+        t.words(Words {
+            at: 1,
+            who: "user".into(),
+            session: None,
+            whose: Whose::Owner,
+            kind: "task".into(),
+            key: "a".into(),
+            part: "note".into(),
+            text: "Grüße".into(),
+            heard: true,
+            outside: None,
+        })
+    });
+    assert_eq!(said, Ok(((), HEAD)));
     (store, path)
 }
 /// What a restored store shows: nobody knows what was sent after the copy.
@@ -71,7 +91,7 @@ fn an_unreadable_database_is_kept_and_the_last_copy_comes_back_whole() {
     let dir = tempfile::tempdir().unwrap();
     let (store, path) = full(dir.path());
     assert_eq!(copies(&path), Ok(vec![]));
-    assert_eq!(store.copy_at(T), Ok(Some(2)));
+    assert_eq!(store.copy_at(T), Ok(Some(HEAD)));
     assert_eq!(store.copy_at(T + HOUR - 1), Ok(None));
     let saved = store.read();
     let folder = dir.path().join("nunchiro.db.copies");
@@ -101,7 +121,7 @@ fn an_unreadable_database_is_kept_and_the_last_copy_comes_back_whole() {
     assert_eq!(fs::read(&path).unwrap(), broken.0);
 
     let back = put_back(&path, offer.number, "store-2").unwrap();
-    assert_eq!(back.head, 2);
+    assert_eq!((back.head, back.at), (HEAD, T));
     let kept = back.kept.unwrap();
     let still = (
         fs::read(&kept).unwrap(),
@@ -115,8 +135,8 @@ fn an_unreadable_database_is_kept_and_the_last_copy_comes_back_whole() {
         (store.id(), (*store.read()).clone()),
         ("store-2", held(&saved))
     );
-    assert_eq!(put(&store, "a", "goes on"), Ok(3));
-    assert_eq!(store.copy_at(T + HOUR), Ok(Some(3)));
+    assert_eq!(put(&store, "a", "goes on"), Ok(HEAD + 1));
+    assert_eq!(store.copy_at(T + HOUR), Ok(Some(HEAD + 1)));
     drop(store);
     // The first copy again, beside everything, to compare each table.
     let back = put_back(&path, 1, "store-3").unwrap();
@@ -208,7 +228,7 @@ fn no_copy_inside_a_save_or_of_a_database_that_another_program_changed() {
         assert!(store.copy_at(T).is_err());
         Ok(())
     });
-    assert_eq!(inside, Ok(((), 3)));
+    assert_eq!(inside, Ok(((), HEAD + 1)));
     let db = Connection::open(&path).unwrap();
     db.execute_batch("UPDATE meta SET value = '9' WHERE key = 'head'")
         .unwrap();
@@ -262,4 +282,90 @@ fn copies_come_each_hour_for_two_weeks_then_daily_and_old_ones_go() {
     );
     assert!(too_many(&all).iter().all(|c| c.number != number + 1));
     assert!(!due(&all, now + HOUR - 1) && due(&all, now + HOUR));
+}
+
+/// Each of these passes the check of SQLite itself. A start refuses it, so it must not count as a copy.
+#[test]
+fn what_a_start_refuses_is_no_good_copy() {
+    let damages = [
+        "DROP TABLE line",
+        "DROP TABLE to_send",
+        "DELETE FROM meta WHERE key = 'complete_from'",
+        "PRAGMA foreign_keys = OFF; DELETE FROM project",
+        "DELETE FROM change WHERE n = 2",
+        "UPDATE words SET n = 1",
+        "UPDATE words SET n = 9",
+        "UPDATE record SET n = 9 WHERE key = 'a'",
+        "DELETE FROM save WHERE id = 1",
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = full(dir.path());
+    let good = dir.path().join("good.db");
+    store.copy(&good).unwrap();
+    assert_eq!(check_copy(&good), Ok(("store-1".into(), HEAD)));
+    for (i, damage) in damages.into_iter().enumerate() {
+        let bad = dir.path().join(format!("bad{i}.db"));
+        fs::copy(&good, &bad).unwrap();
+        Connection::open(&bad)
+            .unwrap()
+            .execute_batch(damage)
+            .unwrap();
+        assert!(check_copy(&bad).is_err(), "{damage}");
+        assert!(Store::open(&bad).is_err(), "{damage}");
+    }
+}
+
+/// A full disk is its own answer: an older and smaller copy would lose work for nothing.
+#[test]
+fn without_space_no_copy_is_called_bad_and_no_older_one_is_offered() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, path) = full(dir.path());
+    store.copy_at(T).unwrap();
+    for i in 0..40 {
+        put(&store, &format!("big{i}"), &"x".repeat(100_000)).unwrap();
+    }
+    store.copy_at(T + HOUR).unwrap();
+    LEFT.set(Some(3 << 20));
+    let said = store.copy_at(T + 2 * HOUR).unwrap_err();
+    assert!(said.starts_with("not enough space"), "{said}");
+    drop(store);
+    let before = names(dir.path());
+    for said in [
+        newest_good(&path).map(drop).unwrap_err(),
+        put_back(&path, 2, "store-2").map(drop).unwrap_err(),
+    ] {
+        assert!(
+            said.starts_with("not enough space for the copy: it needs 9 MB"),
+            "{said}"
+        );
+    }
+    assert_eq!(names(dir.path()), before);
+    LEFT.set(None);
+    assert_eq!(newest_good(&path).unwrap().unwrap().number, 2);
+    // A damaged newest one is passed over, also when its end names a huge size.
+    let newest = &copies(&path).unwrap()[0].path;
+    let bytes = fs::read(newest).unwrap();
+    fs::write(newest, &bytes[..bytes.len() / 2]).unwrap();
+    LEFT.set(Some(3 << 20));
+    assert_eq!(newest_good(&path).unwrap().unwrap().number, 1);
+    LEFT.set(None);
+}
+
+#[test]
+fn a_linked_folder_of_copies_is_refused_before_anything_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, path) = full(dir.path());
+    store.copy_at(T).unwrap();
+    let (folder, other) = (
+        dir.path().join("nunchiro.db.copies"),
+        dir.path().join("other"),
+    );
+    fs::rename(&folder, &other).unwrap();
+    fs::write(other.join("work.db"), "of somebody else").unwrap();
+    std::os::unix::fs::symlink(&other, &folder).unwrap();
+    let before = names(&other);
+    assert!(store.copy_at(T + DAY).is_err());
+    drop(store);
+    assert!(newest_good(&path).is_err() && put_back(&path, 1, "store-2").is_err());
+    assert_eq!(names(&other), before);
 }

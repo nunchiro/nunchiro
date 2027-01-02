@@ -1,4 +1,5 @@
 //! The tables, and how a file is made and opened.
+use crate::state::State;
 use rusqlite::{Connection, OpenFlags, config::DbConfig};
 use std::{
     ffi::OsString,
@@ -163,15 +164,15 @@ pub(crate) fn copy(db: &Connection, to: &Path) -> Result<(), String> {
         let _ = std::fs::remove_file(&to);
     })
 }
-/// Is this a healthy store? Its id and its last number. It is only read.
+/// Would a start accept it? Its id and its last number. It is only read.
 pub fn check_copy(copy: &Path) -> Result<(String, i64), String> {
     let path = real(copy)?;
     look(&path)?;
     let sql = |e| plain("the copy cannot be read", &e);
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let db = Connection::open_with_flags(&path, flags).map_err(sql)?;
-    healthy(&db)?;
-    Ok((id(&db).map_err(sql)?, numbers(&db).map_err(sql)?.0))
+    let (id, state) = State::checked(&db)?;
+    Ok((id, state.n))
 }
 /// A new store from a copy, at a free path. It gets a new id, because numbers after the copy were given already, and
 /// everything to send is held, because it may have been sent. An error leaves no store.

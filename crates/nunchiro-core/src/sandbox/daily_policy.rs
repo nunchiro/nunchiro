@@ -366,6 +366,9 @@ fn render_tail_denies(
         for file in PROTECTED_HOME_FILES {
             explicit_denies.push(format!("(literal {})", sbpl_literal(&home.join(file))?));
         }
+        // Its log, its lock, its copies and what a restore kept, whatever their names end with.
+        let database = home.join(nunchiro_store::home::DATABASE);
+        explicit_denies.push(format!("(prefix {})", sbpl_literal(&database)?));
     }
     for u in user_homes {
         for sub in [".codex", ".claude", ".gemini", ".config"] {

@@ -1,5 +1,5 @@
 use super::{import::home as old_home, put};
-use crate::{OldFiles, home::*};
+use crate::{OldFiles, Store, home::*};
 use std::{
     collections::BTreeMap,
     fs,
@@ -178,6 +178,27 @@ fn the_known_number_only_rises() {
     assert!(start(&home).unwrap().is_some());
 }
 
+/// Without a state that can be read, too.
+#[test]
+fn a_copy_that_was_put_back_counts_from_then_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = moved(dir.path()).home;
+    let copy = dir.path().join("copy.db");
+    let store = start(&home).unwrap().unwrap();
+    let head = store.copy(&copy).unwrap();
+    put(&store, "t9", "new").unwrap();
+    known_head(&home, head + 1).unwrap();
+    drop(store);
+    fs::write(home.join("store.state"), "{").unwrap();
+    for end in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(home.join(format!("nunchiro.db{end}")));
+    }
+    let head = crate::restore(&copy, &home.join("nunchiro.db"), "store-2").unwrap();
+    assert!(start(&home).is_err(), "the state is not written yet");
+    restored(&home, "store-2", head).unwrap();
+    assert_eq!(start(&home).unwrap().unwrap().id(), "store-2");
+}
+
 /// A stop at each place of the move, three times: the next start uses either the files as they were or the whole database.
 #[test]
 fn a_stop_leaves_the_files_or_the_whole_database() {
@@ -231,4 +252,79 @@ fn the_process_that_is_stopped() {
     let from = home(&dir);
     prepare(&from, "store-1").unwrap();
     finish(&from).unwrap();
+}
+
+/// A stop after each rename of a restore: the next start refuses, the next try ends it, and what was kept opens with the
+/// saves that stood only in its log.
+#[test]
+fn a_stop_in_a_restore_keeps_the_file_and_its_log_together() {
+    for at in ["aside", "aside-wal", "aside-shm", "back"] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = moved(dir.path()).home;
+        let store = start(&home).unwrap().unwrap();
+        store.copy_when_due().unwrap();
+        put(&store, "late", "only in the log").unwrap();
+        // As after a forced quit: the log stays beside the file.
+        let database = home.join("nunchiro.db");
+        let log = home.join("nunchiro.db-wal");
+        let (a, b) = (fs::read(&database).unwrap(), fs::read(&log).unwrap());
+        drop(store);
+        fs::write(&database, a).unwrap();
+        fs::write(&log, b).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::home::the_restore_that_is_stopped",
+                "--ignored",
+            ])
+            .env("STORE_STOP", at)
+            .env("STORE_DIR", &home)
+            .output()
+            .unwrap();
+        assert_eq!(
+            child.status.signal(),
+            Some(libc::SIGKILL),
+            "{at}: {child:?}"
+        );
+        assert!(start(&home).is_err(), "{at}");
+        let copy = offer(&home).unwrap().unwrap();
+        let back = put_back(&home, copy.number, "store-3").unwrap();
+        assert!(
+            start(&home)
+                .unwrap()
+                .unwrap()
+                .read()
+                .get("task", "late")
+                .is_none()
+        );
+        // After "back" the database of the first try was kept too.
+        let kept = fs::read_dir(&home).unwrap().map(|e| e.unwrap().path());
+        let kept: Vec<PathBuf> = kept
+            .filter(|p| {
+                p.to_str().unwrap().contains(".kept-")
+                    && p.to_str().unwrap().ends_with(|c: char| c.is_ascii_digit())
+            })
+            .collect();
+        assert_eq!(
+            kept.len(),
+            if at == "back" { 2 } else { 1 },
+            "{at}: {kept:?}"
+        );
+        assert!(
+            kept.iter()
+                .any(|k| k.file_name() == back.kept.as_ref().unwrap().file_name()),
+            "{at}"
+        );
+        let late = |p: &PathBuf| Store::open(p).unwrap().read().get("task", "late").is_some();
+        assert_eq!(kept.iter().filter(|p| late(p)).count(), 1, "{at}");
+        assert!(!home.join("nunchiro.db.copies/moving").exists(), "{at}");
+    }
+}
+#[test]
+#[ignore = "only the stop test of the restore runs it, in a process of its own"]
+fn the_restore_that_is_stopped() {
+    let Some(home) = std::env::var_os("STORE_DIR") else {
+        return;
+    };
+    let _ = put_back(Path::new(&home), 1, "store-2");
 }

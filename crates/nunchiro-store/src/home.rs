@@ -12,7 +12,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const DATABASE: &str = "nunchiro.db";
+/// Everything of the database has a name that starts so: its log, its lock, its copies, and what a restore kept.
+pub const DATABASE: &str = "nunchiro.db";
 /// Made under this name, so a stop can never leave half a database under the real one.
 const SIDE: &str = "nunchiro.db.new";
 /// Written last in a move. Without it the old files count.
@@ -34,7 +35,9 @@ struct Known {
     schema: u32,
     /// The database never ends below this number. An older copy put in its place does.
     head: i64,
-    moved_at: i64,
+    /// The time of the move, or of the copy that was put back.
+    #[serde(rename = "moved_at")]
+    since: i64,
 }
 
 /// The lock file of a core. Open it without `create` when it is not `core.lock`: a start can be taking it away.
@@ -96,34 +99,47 @@ pub fn known_head(home: &Path, n: i64) -> Result<(), String> {
     Ok(())
 }
 
-/// The newest good copy, when this home uses the database. For the refusal of `start`, with the database closed.
+/// The newest good copy for the refusal of `start`, with the database closed. None: no copy, or a copy is no answer, because
+/// the old files count or the state file is from a newer app.
 pub fn offer(home: &Path) -> Result<Option<StoreCopy>, String> {
-    moved_at(home)?;
+    if !uses_database(home).unwrap_or(false) {
+        return Ok(None);
+    }
     newest_good(&home.join(DATABASE))
 }
 /// Puts this copy in the place of the database, only after the user said so. The state file is last: after a stop before it
-/// the ids differ, so the next start refuses and offers again.
+/// the next start refuses and offers again.
 pub fn put_back(home: &Path, number: u64, id: &str) -> Result<PutBack, String> {
-    let moved_at = moved_at(home)?;
+    if !uses_database(home)? {
+        return Err("this home uses its files".into());
+    }
     let back = copies::put_back(&home.join(DATABASE), number, id)?;
-    let known = Known {
+    step("back");
+    restored(home, id, back.head).map(|()| back)
+}
+/// A state file that is lost or unreadable is no reason against a copy; one of a newer app is.
+fn uses_database(home: &Path) -> Result<bool, String> {
+    let sees = |name| there(&home.join(name)).map_err(|e| said("the home cannot be read", &e));
+    match known(home) {
+        Ok(Some(_)) => Ok(true),
+        Err(e) if e.ends_with(OTHER) => Err(e),
+        _ => Ok(!sees(MOVING)? && sees(NEW_LOCK)?),
+    }
+}
+/// After a copy was put in the place of the database: from now on that one counts. The caller opens it afterwards.
+pub fn restored(home: &Path, id: &str, head: i64) -> Result<(), String> {
+    first_state(home, id, head)
+}
+fn first_state(home: &Path, id: &str, head: i64) -> Result<(), String> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let state = Known {
         v: 1,
         store: id.into(),
         schema: schema::SCHEMA,
-        head: back.head,
-        moved_at,
+        head,
+        since: now.map_or(0, |d| d.as_millis() as i64),
     };
-    save(home, &known).map(|()| back)
-}
-/// An error when the old files count, or a newer app. A state file that is lost or unreadable is no reason against a copy.
-fn moved_at(home: &Path) -> Result<i64, String> {
-    let sees = |name| there(&home.join(name)).map_err(|e| said("the home cannot be read", &e));
-    match known(home) {
-        Ok(Some(known)) => Ok(known.moved_at),
-        Err(e) if e.ends_with(OTHER) => Err(e),
-        _ if sees(MOVING)? || !sees(NEW_LOCK)? => Err("this home uses its files".into()),
-        _ => Ok(0),
-    }
+    save(home, &state)
 }
 
 /// The first half of a move: the database under a side name, compared with the files. Another program can look at it
@@ -153,17 +169,7 @@ pub fn finish(old: &OldFiles) -> Result<Counts, String> {
     step("named");
     bar(home).map_err(|e| said("older apps cannot be kept out", &e))?;
     let store = Store::open(&home.join(DATABASE))?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    save(
-        home,
-        &Known {
-            v: 1,
-            store: store.id().into(),
-            schema: schema::SCHEMA,
-            head: store.read().n,
-            moved_at: now.map_or(0, |d| d.as_millis() as i64),
-        },
-    )?;
+    first_state(home, store.id(), store.read().n)?;
     step("moved");
     // The move is done; the next start takes the mark away when this cannot.
     let _ = remove(home, &[MOVING]);
@@ -300,7 +306,7 @@ fn said(what: &str, e: &io::Error) -> String {
     format!("{what}: {}", e.kind())
 }
 #[cfg(not(test))]
-fn step(_: &str) {}
+pub(crate) fn step(_: &str) {}
 /// The stop test ends a process of its own here, as a power cut or a forced quit does.
 #[cfg(test)]
-use crate::tests::home::step;
+pub(crate) use crate::tests::home::step;

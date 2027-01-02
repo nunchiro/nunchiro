@@ -320,9 +320,7 @@ impl Store {
         schema::look(path)?;
         let mut db = schema::connect(path, false)?;
         let t = db.transaction().map_err(sql)?;
-        schema::healthy(&t)?;
-        let now = State::load(&t).map_err(sql)?;
-        let id = schema::id(&t).map_err(sql)?;
+        let (id, now) = State::checked(&t)?;
         drop(t);
         schema::empty_at_close(&db, true).map_err(sql)?;
         Ok(Self {

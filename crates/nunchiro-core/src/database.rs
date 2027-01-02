@@ -56,8 +56,8 @@ pub(crate) fn start(home: &Path) -> Result<(), String> {
             local_time(copy.at),
             copy.number
         ),
-        // No copy, the old files count, or a newer app: the reason alone says it.
-        _ => why,
+        Ok(None) => why,
+        Err(e) => format!("{why}. No copy can be offered now: {e}"),
     })
 }
 fn local_time(ms: i64) -> String {
@@ -106,7 +106,8 @@ pub fn restore(home: &Path, number: u64) -> Result<String, String> {
         format!("the database of before stands in {}", path.display())
     });
     Ok(format!(
-        "copy {number} is back, up to change {}; {kept}",
+        "copy {number} from {} is back, up to change {}; {kept}",
+        local_time(back.at),
         back.head
     ))
 }

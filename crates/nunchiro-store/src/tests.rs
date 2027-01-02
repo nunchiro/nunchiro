@@ -97,19 +97,34 @@ fn a_save_is_whole_and_its_edits_are_seen_inside_only() {
     let last = store.read();
     assert_eq!((last.list("card").len(), last.saves), (0, 2));
     drop(store);
-    assert_eq!(Store::open(&path).unwrap().read(), last);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.read(), last);
     let db = Connection::open(&path).unwrap();
     let mut rows = db
-        .prepare("SELECT n || c.kind || save || started || who FROM change c JOIN save s ON s.id = save ORDER BY n")
+        .prepare("SELECT n || c.kind || save || started || who || (stays IS NULL) FROM change c JOIN save s ON s.id = save ORDER BY n")
         .unwrap();
     let rows: Result<Vec<String>, _> = rows.query_map([], |r| r.get(0)).unwrap().collect();
     let want = [
-        "1card1buttonuser",
-        "2task1buttonuser",
-        "3card2buttonuser",
-        "4task2buttonuser",
+        "1card1buttonuser1",
+        "2task1buttonuser1",
+        "3card2buttonuser1",
+        "4task2buttonuser1",
     ];
     assert_eq!(rows.unwrap(), want);
+
+    // A list keeps its own order, not that of the keys.
+    let list = store.save(&cause(), |t| {
+        t.put("list", "a", 2, None, "1".into())?;
+        t.put("list", "b", 1, None, "1".into())
+    });
+    list.unwrap();
+    let keys: Vec<String> = store
+        .read()
+        .list("list")
+        .iter()
+        .map(|(k, _)| k.to_string())
+        .collect();
+    assert_eq!(keys, ["b", "a"]);
 }
 
 #[test]
@@ -117,9 +132,10 @@ fn an_error_inside_ends_the_whole_save_also_when_it_is_ignored() {
     let dir = tempfile::tempdir().unwrap();
     let (store, path) = fresh(dir.path());
     put(&store, "a", "old").unwrap();
+    put(&store, "c", "old").unwrap();
     let first = store.read();
     type Inner = fn(&Store, &mut Tx<'_>) -> Result<(), String>;
-    let inner: [(&str, Inner); 5] = [
+    let inner: [(&str, Inner); 9] = [
         ("its own error", |_, _| Err("no".into())),
         ("bad JSON", |_, t| {
             let _ = t.put("task", "b", 0, None, "{".into());
@@ -131,6 +147,22 @@ fn an_error_inside_ends_the_whole_save_also_when_it_is_ignored() {
         }),
         ("a save inside", |s, _| {
             assert_eq!(put(s, "b", "x"), Err(SaveError::Nested));
+            Ok(())
+        }),
+        ("an empty key", |_, t| {
+            let _ = t.put("task", "", 0, None, "1".into());
+            Ok(())
+        }),
+        ("a zero byte in a kind", |_, t| {
+            let _ = t.put("ta\0sk", "b", 0, None, "1".into());
+            Ok(())
+        }),
+        ("a body that is too long", |_, t| {
+            let _ = t.put("task", "b", 0, None, "1".repeat((4 << 20) + 1));
+            Ok(())
+        }),
+        ("another project", |_, t| {
+            let _ = t.put("task", "c", 0, Some("p"), "1".into());
             Ok(())
         }),
         ("a key that is too long", |_, t| {
@@ -151,7 +183,27 @@ fn an_error_inside_ends_the_whole_save_also_when_it_is_ignored() {
         }
     }
     assert!(wrong.is_empty(), "half a save: {wrong:?}");
-    assert_eq!(put(&store, "a", "new"), Ok(2)); // nothing of them is left behind
+    for who in ["", "a\0b"] {
+        let who = who.into();
+        let said = store.save(&Cause { who, ..cause() }, |t| {
+            t.put("task", "a", 0, None, "1".into())
+        });
+        assert!(matches!(said, Err(SaveError::Refused(_))), "{said:?}");
+    }
+    assert_eq!(put(&store, "a", "new"), Ok(3)); // nothing of them is left behind
+
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("INSERT INTO project VALUES ('p', 'folder', '/p', '/p')")
+        .unwrap();
+    let moved = store.save(&cause(), |t| {
+        let _ = t.remove("task", "c");
+        t.put("task", "c", 0, Some("p"), "1".into())
+    });
+    assert_eq!(moved, Ok(((), 4)));
+    assert_eq!(
+        store.read().get("task", "c").unwrap().project.as_deref(),
+        Some("p")
+    );
 }
 
 #[test]
@@ -231,15 +283,29 @@ fn a_store_has_one_owner_from_before_the_first_look() {
     let dir = tempfile::tempdir().unwrap();
     let (store, path) = fresh(dir.path());
     assert!(Store::open(&path).is_err());
-    assert!(Store::create(&path, "store-2").is_err());
     put(&store, "a", "x").unwrap();
+    // The lock comes before any look: a file that is no database, and none at all, are "open already" too.
+    for (name, bytes) in [("bad.db", Some("x")), ("none.db", None)] {
+        let at = dir.path().join(name);
+        let held = fs::File::create(schema::beside(&at, ".lock")).unwrap();
+        held.try_lock().unwrap();
+        if let Some(bytes) = bytes {
+            fs::write(&at, bytes).unwrap();
+        }
+        for said in [Store::open(&at).err(), Store::create(&at, "store-2").err()] {
+            assert!(said.unwrap().contains("open already"), "{name}");
+        }
+        assert_eq!(fs::read_to_string(&at).ok().as_deref(), bytes);
+    }
     drop(store);
     let second = dir.path().join("second.db");
     fs::hard_link(&path, &second).unwrap();
     assert!(Store::open(&path).is_err() && Store::open(&second).is_err());
     fs::remove_file(&second).unwrap();
     assert_eq!(Store::open(&path).unwrap().read().n, 1);
-    assert!(Store::create(&second, &"s".repeat(65)).is_err() && !second.exists());
+    for id in ["", "s\0", &"s".repeat(65)] {
+        assert!(Store::create(&second, id).is_err() && !second.exists());
+    }
 }
 
 /// The lock file was replaced by hand, so there are two owners: the other one saves before our failed save is settled.
@@ -285,11 +351,19 @@ fn a_foreign_change_closes_the_store_also_for_a_save_without_a_change() {
         );
     }
     assert_eq!(store.read().n, 1);
+    // It stays closed, also when the numbers look right again.
+    let back = "UPDATE meta SET value = '1' WHERE key = 'head'";
+    other.execute_batch(back).unwrap();
+    let mut ran = false;
+    let said = store.save(&cause(), |_| {
+        ran = true;
+        Ok(())
+    });
+    assert!(said.is_err() && !ran, "{said:?}");
 }
 
 #[test]
 fn the_log_keeps_its_limit() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let (mut store, path) = fresh(dir.path());
     let hard = 2 << 20;
@@ -311,14 +385,14 @@ fn the_log_keeps_its_limit() {
     other.execute_batch("COMMIT").unwrap();
     put(&store, "a", "after").unwrap();
     assert!(log_of(&path) < hard / 2);
-    store.tidy().unwrap();
     assert_eq!(after_a_stop(&path, dir.path()), store.read());
 
-    let mode = |m| fs::set_permissions(dir.path(), fs::Permissions::from_mode(m)).unwrap();
-    mode(0o000);
-    let blind = put(&store, "a", "its size cannot be read");
-    mode(0o700);
-    assert!(matches!(blind, Err(SaveError::NotSaved(_))), "{blind:?}");
+    // A log that is gone is not an empty one.
+    let (log, away) = (schema::beside(&path, "-wal"), dir.path().join("away"));
+    fs::rename(&log, &away).unwrap();
+    let blind = format!("{:?}", put(&store, "a", "its size cannot be read"));
+    fs::rename(&away, &log).unwrap();
+    assert!(blind.contains("the size of the log"), "{blind}");
 
     // Settling that fails again and again writes to the log each time.
     other
@@ -345,23 +419,33 @@ fn every_stored_byte_is_counted_before_a_save() {
         ..cause()
     };
     let mut wrong = vec![];
-    for (name, cause, rows, key, body) in [
-        ("many small rows", cause(), 300, 4, 1),
-        ("long keys", cause(), 300, 1_000, 1),
-        ("large bodies", cause(), 4, 4, 400_000),
-        ("a long reason", long(), 20, 4, 1),
+    for (name, cause, rows, key, body, again) in [
+        ("many small rows", cause(), 300, 4, 1, false),
+        ("many small rows changed", cause(), 300, 4, 1, true),
+        ("long keys", cause(), 300, 1_000, 1, false),
+        ("large bodies", cause(), 4, 4, 400_000, false),
+        ("large bodies changed", cause(), 4, 4, 400_000, true),
+        ("a reason over its limit", long(), 20, 4, 1, false),
     ] {
         let save = |hard: u64| {
             let dir = tempfile::tempdir().unwrap();
             let (mut store, path) = fresh(dir.path());
+            let fill = |store: &Store, digit: &str| {
+                let said = store.save(&cause, |t| {
+                    for i in 0..rows {
+                        t.put("task", &format!("{i:0key$}"), i, None, digit.repeat(body))?;
+                    }
+                    Ok(())
+                });
+                said.is_ok()
+            };
+            if again {
+                assert!(fill(&store, "2"));
+                drop(store); // the close empties the log
+                store = Store::open(&path).unwrap();
+            }
             store.limits = (0, hard);
-            let said = store.save(&cause, |t| {
-                for i in 0..rows {
-                    t.put("task", &format!("{i:0key$}"), i, None, "1".repeat(body))?;
-                }
-                Ok(())
-            });
-            (said.is_ok(), log_of(&path))
+            (fill(&store, "1"), log_of(&path))
         };
         let (saved, wrote) = save(1 << 30);
         println!("{name}: saved {saved}, log {wrote}");
@@ -375,6 +459,16 @@ fn every_stored_byte_is_counted_before_a_save() {
         }
     }
     assert!(wrong.is_empty(), "not counted: {wrong:?}");
+
+    // With the real limits the longest body can be changed again.
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = fresh(dir.path());
+    for digit in ["1", "2", "3"] {
+        let said = store.save(&cause(), |t| {
+            t.put("task", "k", 0, None, digit.repeat(4 << 20))
+        });
+        assert!(said.is_ok(), "{said:?}");
+    }
 }
 
 #[test]
@@ -431,16 +525,19 @@ fn a_foreign_file_is_refused_and_stays_as_it_is() {
         bytes[at] = byte;
         bytes
     };
-    for (name, bytes) in [
-        ("newer version", with(63, 2)),
-        ("another program", with(68, 0)),
-        ("no database", b"{\"version\":1}".to_vec()),
-        ("empty", vec![]),
-        ("cut", good[..good.len() / 2].to_vec()),
+    const OTHER: &str = "no task database";
+    for (name, bytes, says) in [
+        ("newer version", with(63, 2), "version 2"),
+        ("another program", with(68, 0), OTHER),
+        ("another page size", with(16, 8), OTHER),
+        ("no database", b"{\"version\":1}".to_vec(), "cannot be read"),
+        ("empty", vec![], "cannot be read"),
+        ("cut", good[..good.len() / 2].to_vec(), ""),
     ] {
         let file = dir.path().join("other.db");
         fs::write(&file, &bytes).unwrap();
-        assert!(Store::open(&file).is_err(), "{name}");
+        let said = Store::open(&file).err().unwrap();
+        assert!(said.contains(says), "{name}: {said}");
         assert_eq!(fs::read(&file).unwrap(), bytes, "{name}");
     }
     let link = dir.path().join("link.db");
@@ -448,18 +545,26 @@ fn a_foreign_file_is_refused_and_stays_as_it_is() {
     assert!(Store::open(&link).is_err());
     assert!(Store::open(&dir.path().join("none.db")).is_err());
     assert!(!dir.path().join("none.db").exists());
-    // The main file is ours, but the version that counts stands in the log.
+    // The main file is ours, but the header that counts stands in the log.
     let newer = dir.path().join("newer.db");
     let db = Connection::open(&path).unwrap();
-    db.execute_batch("PRAGMA user_version = 2").unwrap();
-    for end in ["", "-wal"] {
-        fs::copy(schema::beside(&path, end), schema::beside(&newer, end)).unwrap();
+    for (change, says) in [
+        ("PRAGMA application_id = 7", OTHER),
+        (
+            "PRAGMA application_id = 1314213443; PRAGMA user_version = 2",
+            "version 2",
+        ),
+    ] {
+        db.execute_batch(change).unwrap();
+        for end in ["", "-wal"] {
+            fs::copy(schema::beside(&path, end), schema::beside(&newer, end)).unwrap();
+        }
+        let both = || ["", "-wal"].map(|end| fs::read(schema::beside(&newer, end)).unwrap());
+        let before = both();
+        let said = Store::open(&newer).err().unwrap_or_default();
+        assert!(said.contains(says), "{said}");
+        assert_eq!(both(), before);
     }
-    let both = || ["", "-wal"].map(|end| fs::read(schema::beside(&newer, end)).unwrap());
-    let before = both();
-    let said = Store::open(&newer).err().unwrap_or_default();
-    assert!(said.contains("version 2"), "{said}");
-    assert_eq!(both(), before);
     drop(db);
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(

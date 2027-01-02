@@ -7,7 +7,6 @@ use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use std::{
     collections::BTreeMap,
     fs::File,
-    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, RwLock},
     thread::ThreadId,
@@ -18,6 +17,8 @@ use std::{
 const LOG_SOFT: u64 = 16 << 20;
 /// The log never grows over this: a save that could pass it is not made.
 const LOG_HARD: u64 = 64 << 20;
+/// An update writes the old and the new body, so it always fits in the log. The largest body of a real home had 22 KB.
+const BODY: usize = 4 << 20;
 /// A page with its frame in the log.
 const FRAME: u64 = 4096 + 24;
 
@@ -56,6 +57,9 @@ pub enum SaveError {
 }
 fn short(what: &str, text: &str, max: usize) -> Result<(), String> {
     let n = text.len();
+    if text.is_empty() || text.contains('\0') {
+        return Err(format!("{what} is empty or holds a zero byte"));
+    }
     (n <= max)
         .then_some(())
         .ok_or_else(|| format!("{what} has {n} bytes, at most {max} are stored"))
@@ -75,6 +79,7 @@ impl Tx<'_> {
             None => self.head.get(kind, key),
         }
     }
+    /// It keeps the project of a record: to move one, remove it and put it in the same save.
     pub fn put(
         &mut self,
         kind: &str,
@@ -84,11 +89,18 @@ impl Tx<'_> {
         body: String,
     ) -> Result<(), String> {
         self.step(|t| {
+            short("a record", &body, BODY)?;
             serde_json::from_str::<serde::de::IgnoredAny>(&body).map_err(|e| {
                 let (line, column) = (e.line(), e.column());
                 format!("a record is no JSON at line {line}, column {column}")
             })?;
-            short("a project id", project.unwrap_or_default(), 64)?;
+            if let Some(project) = project {
+                short("a project id", project, 64)?;
+            }
+            let old = t.get(kind, key);
+            if old.is_some_and(|r| r.project.as_deref() != project) {
+                return Err("a record of this name belongs to another project".into());
+            }
             let record = Record {
                 place,
                 project: project.map(Into::into),
@@ -122,13 +134,13 @@ struct Plan {
     space: u64,
 }
 impl Plan {
-    fn of(head: &State, tx: Tx<'_>, cause: &Cause) -> Self {
+    fn of(head: &State, tx: Tx<'_>) -> Self {
         let mut next = head.clone();
         next.saves += 1;
-        // A row costs its own pages and the path to it, with splits. First the row of the save and the counters.
-        let pages = |bytes: usize| bytes as u64 / 4000 + 12;
-        let said = cause.who.len() + cause.app.len() + cause.why.as_ref().map_or(0, String::len);
-        let (mut changes, mut space) = (vec![], pages(said) + pages(0));
+        // A row costs its own pages and the path to it, with splits; names and causes are too short for more. First the
+        // row of the save and the counters.
+        let pages = |r: Option<&Record>| r.map_or(0, |r| r.body.len()) as u64 / 4000 + 12;
+        let (mut changes, mut space) = (vec![], pages(None));
         for (at, mut new) in tx.records {
             let old = head.get(&at.0, &at.1);
             let what = |r: &Record| (r.place, r.project.clone(), r.body.clone());
@@ -136,12 +148,7 @@ impl Plan {
                 continue;
             }
             next.n += 1;
-            let name = at.0.len() + at.1.len();
-            let len = |r: Option<&Record>| {
-                let project = |r: &Record| r.project.as_ref().map_or(0, String::len);
-                r.map_or(0, |r| name + project(r) + r.body.len())
-            };
-            space += pages(len(old)) + pages(len(new.as_ref())) + pages(name);
+            space += pages(old) + pages(new.as_ref()) + pages(None);
             let kind = Arc::make_mut(next.records.entry(at.0.clone()).or_default());
             if let Some(r) = &mut new {
                 r.n = next.n;
@@ -193,18 +200,16 @@ impl Inside {
     }
 }
 
-/// Lock order: `writer`, then `log`. `now` and `inside` are held for a moment only, never during disk work.
+/// `now` and `inside` are held for a moment only, never during disk work.
 pub struct Store {
     wal: PathBuf,
     writer: Mutex<Writer>,
     inside: Mutex<Inside>,
-    /// A connection of its own: the log is emptied beside the saves.
-    log: Mutex<Connection>,
     now: RwLock<Arc<State>>,
     pub(crate) limits: (u64, u64),
     #[cfg(test)]
     pub(crate) hook: Mutex<Option<crate::tests::Hook>>,
-    /// Last, so that it goes after both connections.
+    /// Last, so that it goes after the connection.
     _owner: File,
 }
 struct Leave<'a>(&'a Mutex<Inside>);
@@ -236,7 +241,7 @@ impl Store {
         let owner = schema::own(&path)?;
         Self::start(&path, owner)
     }
-    /// `owner` comes before the first look at the file and stays until the last connection is closed.
+    /// `owner` comes before the first look at the file and stays until the connection is closed.
     fn start(path: &Path, owner: File) -> Result<Self, String> {
         let sql = |e| schema::plain("the task database cannot be opened", &e);
         schema::look(path)?;
@@ -245,13 +250,9 @@ impl Store {
         schema::healthy(&t)?;
         let now = State::load(&t).map_err(sql)?;
         drop(t);
-        let log = schema::connect(path, false)?;
-        for db in [&db, &log] {
-            schema::empty_at_close(db, true).map_err(sql)?;
-        }
+        schema::empty_at_close(&db, true).map_err(sql)?;
         Ok(Self {
             wal: schema::beside(path, "-wal"),
-            log: Mutex::new(log),
             writer: Mutex::new(Writer {
                 db,
                 trouble: Trouble::None,
@@ -286,13 +287,13 @@ impl Store {
             return Err(SaveError::Nested);
         }
         drop(inside);
-        let why = cause.why.as_deref().unwrap_or_default();
         for (what, text, max) in [
-            ("who", &*cause.who, 256),
-            ("app", &cause.app, 256),
-            ("why", why, 1024),
+            ("who", Some(&cause.who), 256),
+            ("app", Some(&cause.app), 256),
+            ("why", cause.why.as_ref(), 1024),
         ] {
-            short(what, text, max).map_err(SaveError::Refused)?;
+            text.map_or(Ok(()), |t| short(what, t, max))
+                .map_err(SaveError::Refused)?;
         }
         let mut writer = guard(&self.writer);
         guard(&self.inside).thread = me;
@@ -308,7 +309,7 @@ impl Store {
         if let Some(e) = guard(&self.inside).failed.take() {
             return Err(e);
         }
-        let mut plan = Plan::of(&head, tx, cause);
+        let mut plan = Plan::of(&head, tx);
         let (n, saves) = (plan.next.n, plan.next.saves);
         let done = if plan.changes.is_empty() {
             // "Nothing to change" is true only for the newest state.
@@ -378,15 +379,12 @@ impl Store {
     }
 
     fn fits(&self, space: u64, limit: u64) -> Result<bool, SaveError> {
-        let size = match std::fs::metadata(&self.wal) {
-            Ok(m) => m.len(),
-            Err(e) if e.kind() == ErrorKind::NotFound => 0,
-            Err(_) => {
-                let why = "the size of the log of the task database cannot be read";
-                return Err(SaveError::NotSaved(why.into()));
-            }
+        // SQLite makes the log at the open. A log that is gone is not empty: SQLite still writes to it.
+        let Ok(log) = std::fs::metadata(&self.wal) else {
+            let why = "the size of the log of the task database cannot be read";
+            return Err(SaveError::NotSaved(why.into()));
         };
-        Ok(size + space <= limit)
+        Ok(log.len() + space <= limit)
     }
     /// Counted before the first byte: afterwards one large save could already be over the limit.
     fn room(&self, db: &Connection, space: u64) -> Result<(), SaveError> {
@@ -399,27 +397,13 @@ impl Store {
                 "this change is too large for one save".into(),
             ));
         }
-        let beside = if self.fits(space, hard)? {
-            self.log.try_lock().ok() // being emptied now, and there is room: no wait
-        } else {
-            Some(guard(&self.log))
-        };
-        if beside.is_some() {
-            let _ = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
-        }
+        let _ = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         if self.fits(space, hard)? {
             return Ok(());
         }
         let why = "the log of the task database is full and cannot be emptied";
         Err(SaveError::NotSaved(why.into()))
     }
-    /// Moves the log into the file beside the saves. Call it in a pause; `save` empties the log itself when it must.
-    pub fn tidy(&self) -> Result<(), String> {
-        let log = guard(&self.log);
-        let done = log.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()));
-        done.map_err(|e| schema::plain("the log was not emptied", &e))
-    }
-
     fn write(
         &self,
         db: &mut Connection,

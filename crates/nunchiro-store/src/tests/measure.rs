@@ -73,43 +73,24 @@ fn a_really_full_disk_loses_nothing_and_saving_goes_on_after_it() {
 fn twenty_thousand_saves_without_a_pause() {
     let dir = tempfile::tempdir().unwrap();
     let (store, path) = fresh(dir.path());
-    let (mut times, mut largest, mut tidied) = (vec![], 0, Instant::now());
-    std::thread::scope(|s| {
-        let (stop, stopped) = mpsc::channel::<()>();
-        let (store, path) = (&store, &path);
-        s.spawn(move || {
-            while stopped
-                .recv_timeout(Duration::from_secs(1))
-                .is_err_and(|e| e == mpsc::RecvTimeoutError::Timeout)
-            {
-                store.tidy().unwrap();
-            }
-        });
-        for i in 0..20_000 {
-            let start = Instant::now();
-            put(
-                store,
-                &format!("t{}", i % 300),
-                &format!("{i} {}", "z".repeat(2_000)),
-            )
-            .unwrap();
-            times.push(start.elapsed());
-            largest = largest.max(fs::metadata(schema::beside(path, "-wal")).unwrap().len());
-        }
-        drop(stop);
-        tidied = Instant::now();
-    });
+    let (mut times, mut largest) = (vec![], 0);
+    for i in 0..20_000 {
+        let start = Instant::now();
+        let text = format!("{i} {}", "z".repeat(2_000));
+        put(&store, &format!("t{}", i % 300), &text).unwrap();
+        times.push(start.elapsed());
+        largest = largest.max(log_of(&path));
+    }
     times.sort();
     let ms = |at: usize| times[at].as_secs_f64() * 1000.0;
     println!(
-        "save ms: median {:.1}, p95 {:.1}, worst {:.1}; over 50 ms: {}; largest log {} KiB; database {} KiB; end {:?}",
+        "save ms: median {:.1}, p95 {:.1}, worst {:.1}; over 50 ms: {}; largest log {} KiB; database {} KiB",
         ms(10_000),
         ms(19_000),
         ms(19_999),
         times.iter().filter(|t| t.as_millis() > 50).count(),
         largest >> 10,
-        fs::metadata(&path).unwrap().len() >> 10,
-        tidied.elapsed()
+        fs::metadata(&path).unwrap().len() >> 10
     );
     assert!(largest <= 64 << 20);
 }

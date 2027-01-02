@@ -126,7 +126,8 @@ fn a_project_joins_the_records_of_its_new_folder_and_can_go_back() {
 /// whose work is still open keeps both.
 #[test]
 fn a_finished_task_takes_its_card_along() {
-    for newer in [0, CLOSED_KEPT as u64] {
+    let kept = CLOSED_KEPT as u64;
+    for (newer, waits) in [(0, true), (kept, true), (kept, false)] {
         let dir = tempfile::tempdir().unwrap();
         let home = fs::canonicalize(dir.path()).unwrap();
         let ledger = Ledger::open(&home);
@@ -178,12 +179,16 @@ fn a_finished_task_takes_its_card_along() {
             let listed = ledger.list().unwrap().iter().any(|t| t.id == "t1");
             (listed, board["manual"][0]["column"] == done.unwrap()["id"])
         };
-        assert_eq!(
-            close(true),
-            (true, false),
-            "{newer}: it waits for its check"
-        );
-        assert_eq!(close(false), (newer == 0, true), "{newer}");
+        if waits {
+            assert_eq!(
+                close(true),
+                (true, false),
+                "{newer}: it waits for its check"
+            );
+        }
+        // While it waited, an older finished one left in its place.
+        let listed = newer == 0 || waits;
+        assert_eq!(close(false), (listed, true), "{newer} {waits}");
     }
 }
 

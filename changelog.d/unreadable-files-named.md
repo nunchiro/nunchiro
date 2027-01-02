@@ -1,0 +1,2 @@
+- A band above the chat names each stored file that Nunchiro cannot read now, says what waits, where the file is and what helps. It goes away at the next good read, or when the file is repaired or moved away.
+- A window that opens while the task records cannot be read says so and shows no "0 tasks".

@@ -9,12 +9,12 @@ import './lead.css';
 
 /** The lead's one header chip, "N tasks · M needs you" (orange while M > 0) beside the running seats' faces.
  *  A press opens the Board filtered to this project (or All projects for Home). */
-export function TeamChip({ t, mate, tasks, sessions, onOpen, digest, waiting = 0, faced }: { t: T; mate: Teammate; tasks: TaskView[]; sessions: Session[]; onOpen: () => void; digest?: Digest | null; waiting?: number; faced?: boolean }) {
+export function TeamChip({ t, mate, tasks, sessions, onOpen, digest, waiting = 0, faced, unread }: { t: T; mate: Teammate; tasks: TaskView[]; unread?: boolean; sessions: Session[]; onOpen: () => void; digest?: Digest | null; waiting?: number; faced?: boolean }) {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const live = tasks.flatMap((x) => (x.closed ? [] : (x.seats ?? []).filter((s) => x.live?.includes(s.session))));
   // Home view: the Home lead's chip reads the core's digest and the Decisions pane's count, "3 projects · 2 needs you".
   const needs = waiting > 0;
-  const count = digest ? homeCount(t, digest, waiting) : taskCount(t, tasks, waiting);
+  const count = digest ? homeCount(t, digest, waiting) : unread ? t('unread.count') : taskCount(t, tasks, waiting);
   return (
     <button className="lead-room" data-team-chip data-needs={needs || undefined} aria-label={count} data-tip={t('lead.team.open')} onClick={onOpen}>
       <span className="lead-stack" aria-hidden>

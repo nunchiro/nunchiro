@@ -169,7 +169,11 @@ impl Default for Disk {
 }
 impl Disk {
     pub fn load(home: &Path) -> Result<Self, String> {
-        let Some(bytes) = read_regular(&home.join("board.json"), 8 * 1024 * 1024)? else {
+        let file = home.join("board.json");
+        store::unread::noted(&file, || Self::parse(&file))
+    }
+    fn parse(file: &Path) -> Result<Self, String> {
+        let Some(bytes) = read_regular(file, 8 * 1024 * 1024)? else {
             return Ok(Self::default());
         };
         let mut disk: Self =

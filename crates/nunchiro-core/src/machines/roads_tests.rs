@@ -86,6 +86,16 @@ fn own_stages_cross_without_private_words_and_are_read_again_only_after_a_change
     std::fs::remove_dir(&archive).unwrap();
     assert_eq!(title(), good("Plan 3"));
 
+    // A damaged line of the archive matters only while a card of this plan is not found.
+    let built = r#"{"v":1,"id":"t1","created":10,"title":"Built","closed":null}"#;
+    std::fs::write(&archive, "not json\n").unwrap();
+    touch();
+    assert_eq!(title(), failed("Plan 3"));
+    std::fs::write(&archive, format!("not json\n{built}\n")).unwrap();
+    let (old, stages) = road(&key).unwrap();
+    assert_eq!((old, &*stages[0].cards[1].title), (None, "Built"));
+    std::fs::remove_file(&archive).unwrap();
+
     std::fs::remove_dir_all(home.join("roads")).unwrap();
     touch();
     assert_eq!(road(&key), None);

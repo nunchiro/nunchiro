@@ -887,7 +887,8 @@ fn r2_nit2_a_card_names_its_own_task() {
             .seat_with_write(&task.id, sid, "Builder", None, 4, &|_| false, true, None)
             .unwrap();
     }
-    let find = |card: serde_json::Value| super::close::find_task_for_board_card(&ledger, &card);
+    let find =
+        |card: serde_json::Value| super::close::find_task_for_board_card(&ledger, &card).unwrap();
     assert_eq!(
         find(
             serde_json::json!({"id": "c1", "project": proj, "session_id": "lead", "task": work.id})

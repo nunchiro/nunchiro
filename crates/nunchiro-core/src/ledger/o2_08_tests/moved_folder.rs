@@ -277,7 +277,9 @@ fn remove_folder(ledger: &Ledger, task: &Task, branch: &str, before_remove: impl
         "project":task.place, "path":task.worktrees[0], "branch":branch, "label":""
     }))
     .unwrap();
-    let mut proof = close::departure(ledger, &w.path, Some(&w)).unwrap();
+    let mut proof = close::departure(ledger, &w.path, Some(&w))
+        .unwrap()
+        .unwrap();
     before_remove();
     if w.path.exists() {
         git(

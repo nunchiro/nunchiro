@@ -227,22 +227,25 @@ pub(super) fn listed(
     all: &[super::Teammate],
     mate: &super::Teammate,
 ) -> Vec<super::Teammate> {
-    let tasks = home
-        .map(|h| crate::ledger::Ledger::open(h).list().unwrap_or_default())
-        .unwrap_or_default();
+    let tasks = home.map_or(Ok(vec![]), |h| crate::ledger::Ledger::open(h).list());
     all.iter()
         .filter(|t| t.id != mate.id && t.project == mate.project)
         .map(|t| super::Teammate {
-            job: line(&of(&tasks, &t.id)),
+            job: match &tasks {
+                Ok(tasks) => line(&of(tasks, &t.id)),
+                Err(_) => "the task records cannot be read now".into(),
+            },
             ..t.clone()
         })
         .collect()
 }
 
 /// Every bot's record, for the window's team list.
-/// The counts cover the tasks the ledger keeps (the recent ones); `since` is when each bot was made.
+/// None while the tasks cannot be read: a record of zero would be false. The counts cover the tasks the ledger keeps (the recent ones); `since` is when each bot was made.
 pub(super) fn of_bots(home: &std::path::Path, bots: &[super::Bot]) -> BTreeMap<String, Record> {
-    let tasks = crate::ledger::Ledger::open(home).list().unwrap_or_default();
+    let Ok(tasks) = crate::ledger::Ledger::open(home).list() else {
+        return BTreeMap::new();
+    };
     let made = |id: &str| {
         let at = std::fs::metadata(home.join("team").join(id))
             .ok()?

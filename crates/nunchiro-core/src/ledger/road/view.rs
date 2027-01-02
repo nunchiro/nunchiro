@@ -246,7 +246,13 @@ fn load_history(
                 .map(|c| c.id.as_str())
                 .collect();
             match file.and_then(|s| archive::lookup(s, &wanted)) {
-                Ok(rows) => Some(rows),
+                Ok((rows, bad)) => {
+                    if bad > 0 {
+                        let lines = if bad == 1 { "line" } else { "lines" };
+                        warnings.push(format!("Task archive: {bad} {lines} cannot be read"));
+                    }
+                    Some(rows)
+                }
                 Err(e) => {
                     if e.kind() != std::io::ErrorKind::NotFound {
                         warnings.push(format!("Task archive: {e}"));
@@ -276,8 +282,13 @@ pub(crate) fn share(home: &Path, place: &Path) -> Result<Vec<PeerStage>, String>
     drop(gate);
     let mut failed = vec![];
     let history = load_history(stream, &road, &live, &mut failed);
-    if let Some(e) = failed.pop() {
-        return Err(e); // its cards would say "unknown"
+    let lost = |c: &Card| {
+        c.id.starts_with('t') && !live.contains_key(&c.id) && !history.contains_key(&c.id)
+    };
+    if let Some(e) = failed.pop()
+        && road.cards().any(lost)
+    {
+        return Err(e); // that card would say "unknown"
     }
     let tasks: Vec<_> = live.values().collect();
     let here = |id: &str| road.cards().any(|c| c.id == id);

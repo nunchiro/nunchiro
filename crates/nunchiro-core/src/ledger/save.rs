@@ -10,6 +10,22 @@ use std::{collections::HashSet, path::Path, sync::Arc};
 fn said(e: impl std::fmt::Display) -> String {
     format!("ledger.json: {e}")
 }
+/// The cards of a task that is finished now go with it. Later the list may no longer name the task.
+fn retire_cards<'a>(
+    home: &Path,
+    before: &HashMap<String, Task>,
+    tasks: impl Iterator<Item = &'a Task>,
+) {
+    let finished = |t: &Task| t.closed.is_some() && !close::pending_done(t);
+    let was = |t: &Task| before.get(&t.id).is_none_or(finished);
+    for t in tasks.filter(|t| finished(t) && !was(t)) {
+        let seats: Vec<_> = t.seats.iter().map(|s| s.session.clone()).collect();
+        let how = t.closed.as_ref().map_or("done", |c| &c.how);
+        if let Err(e) = crate::board::retire_task(home, &seats, how) {
+            eprintln!("board: task {} cards not retired: {e}", t.id);
+        }
+    }
+}
 /// Everything of one change, and each closed task that left the list whole. The caller holds `CHANGE`, so nobody saved
 /// other tasks since they were read.
 fn keep(
@@ -417,17 +433,7 @@ impl Ledger {
                     all.extend(removed.cloned());
                     let stands: HashSet<_> = stored.tasks.iter().map(|t| &t.id).collect();
                     all.retain(|t| t.closed.is_some() && !stands.contains(&t.id));
-                    // The cards of a task that is finished now go with it. Later the list may no longer name the task.
-                    let finished = |t: &Task| t.closed.is_some() && !close::pending_done(t);
-                    let was = |t: &Task| before.get(&t.id).is_none_or(finished);
-                    let tasks = all.iter().chain(&stored.tasks);
-                    for t in tasks.filter(|t| finished(t) && !was(t)) {
-                        let seats: Vec<_> = t.seats.iter().map(|s| s.session.clone()).collect();
-                        let how = t.closed.as_ref().map_or("done", |c| &c.how);
-                        if let Err(e) = crate::board::retire_task(home, &seats, how) {
-                            eprintln!("board: task {} cards not retired: {e}", t.id);
-                        }
-                    }
+                    retire_cards(home, &before, all.iter().chain(&stored.tasks));
                     keep(db, &stored, &all, (words, steps))
                 }
                 None => self.write_file(&mut stored, untrimmed, &dependencies, reopened)?,

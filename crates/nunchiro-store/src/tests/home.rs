@@ -227,11 +227,7 @@ fn a_stop_leaves_the_files_or_the_whole_database() {
         let from = home(dir.path());
         let before = files(&from.home);
         let child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "tests::home::the_process_that_is_stopped",
-                "--ignored",
-            ])
+            .args(["--exact", "tests::home::the_process_that_is_stopped"])
             .env("STORE_STOP", at)
             .env("STORE_DIR", dir.path())
             .output()
@@ -261,8 +257,8 @@ fn a_stop_leaves_the_files_or_the_whole_database() {
         assert!(!from.home.join("store.moving").exists(), "{at}");
     }
 }
+/// Only the stop test gives it a folder, in a process of its own.
 #[test]
-#[ignore = "only the stop test runs it, in a process of its own"]
 fn the_process_that_is_stopped() {
     let Some(dir) = std::env::var_os("STORE_DIR") else {
         return;
@@ -292,11 +288,7 @@ fn a_stop_in_a_restore_keeps_the_file_and_its_log_together() {
         fs::write(&database, a).unwrap();
         fs::write(&log, b).unwrap();
         let child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "tests::home::the_restore_that_is_stopped",
-                "--ignored",
-            ])
+            .args(["--exact", "tests::home::the_restore_that_is_stopped"])
             .env("STORE_STOP", at)
             .env("STORE_DIR", &home)
             .output()
@@ -340,8 +332,8 @@ fn a_stop_in_a_restore_keeps_the_file_and_its_log_together() {
         assert!(!home.join("nunchiro.db.copies/moving").exists(), "{at}");
     }
 }
+/// Only the stop test of the restore gives it a folder, in a process of its own.
 #[test]
-#[ignore = "only the stop test of the restore runs it, in a process of its own"]
 fn the_restore_that_is_stopped() {
     let Some(home) = std::env::var_os("STORE_DIR") else {
         return;

@@ -577,7 +577,9 @@ fn a_foreign_file_is_refused_and_stays_as_it_is() {
     );
 }
 
+pub(crate) mod copies;
 mod documents;
+pub(crate) mod home;
 mod import;
 #[cfg(feature = "measure")]
 mod measure;

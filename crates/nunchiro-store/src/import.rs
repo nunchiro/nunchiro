@@ -112,7 +112,7 @@ impl OldFiles {
         Ok(files)
     }
 }
-fn plain(home: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn plain(home: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
     let mut open = fs::OpenOptions::new();
     open.read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);

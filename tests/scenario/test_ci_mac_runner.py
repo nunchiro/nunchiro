@@ -107,6 +107,16 @@ def job(status, conclusion=None, done="success", name="rust-mac"):
 
 
 GREEN = job("completed", "success")
+# The steps of ci.yml whose failure is a failed test. test_ci_ratchets.py holds the watcher to these names.
+NEXTEST = "cargo nextest run (both partitions, on the MacBook)"
+WEB_TESTS = ["Run .github/scripts/web-core.sh", "Run scripts/check-cli-docs.sh", "Run scripts/scenario-tests.sh"]
+
+
+def failed(*steps, name="rust-mac", conclusion="failure", end="success", other="success"):
+    """A job that ended after these steps failed, as the jobs API lists it (queue runs 52421533764 and 53278519678)."""
+    rows = [("Set up job", other), *((s, "failure") for s in steps), ("mac-done", "skipped"), ("Complete job", end)]
+    return {"jobs": [{"name": name, "status": "completed", "conclusion": conclusion,
+                      "steps": [{"name": n, "status": "completed", "conclusion": c} for n, c in rows if c]}]}
 
 
 class Watch(Scripts):
@@ -132,6 +142,40 @@ class Watch(Scripts):
             self.assertEqual(self.watch(job("completed", "success", done=done)), "fallback", done)
         # another job's green is not this job's
         self.assertEqual(self.watch(job("completed", "success", name="web-mac"), name="rust-mac"), "fallback")
+
+    def test_a_failed_test_step_is_red(self):
+        for name, steps in (("rust-mac", [NEXTEST]), *(("web-mac", [s]) for s in WEB_TESTS), ("web-mac", WEB_TESTS)):
+            self.assertEqual(self.watch(failed(*steps, name=name), name=name), "red", steps)
+            self.assertEqual(len(self.calls()), 1, "decided at the first read")
+            self.assertIn(f"::error::{name} failed in: {', '.join(steps)}\n", self.stdout)
+        self.assertEqual(self.watch(job("queued"), job("in_progress"), failed(NEXTEST)), "red")
+
+    def test_a_failed_test_of_the_other_macbook_job_ends_this_wait_too(self):
+        # `gate` fails anyway and waits for both watchers: no wait, and no hosted slot, for a run that is red
+        web = failed(WEB_TESTS[0], name="web-mac")["jobs"]
+        for status in ("queued", "in_progress"):
+            self.assertEqual(self.watch({"jobs": job(status)["jobs"] + web}), "red", status)
+        # its other ends say nothing about this job
+        other = failed("Set up runner", name="web-mac")["jobs"]
+        self.assertEqual(self.watch({"jobs": job("in_progress")["jobs"] + other}, GREEN), "ok")
+        # a job that is not the MacBook's never counts
+        self.assertEqual(self.watch({"jobs": job("in_progress")["jobs"] + failed(NEXTEST, name="web")["jobs"]}, GREEN), "ok")
+
+    def test_an_end_that_is_not_surely_a_failed_test_falls_back(self):
+        for step in ("Set up runner", "Still wanted (picked up within 150 s of the routing decision)", "Stop when this queue entry is gone",
+                     "Run cargo nextest archive --workspace", "Run cargo test --workspace --doc", NEXTEST + " 2", "run scripts/check-cli-docs.sh"):
+            self.assertEqual(self.watch(failed(step)), "fallback", step)
+            self.assertEqual(self.watch(failed(step, NEXTEST)), "fallback", f"{step}: the Mac failed before the tests")
+        self.assertEqual(self.watch(failed()), "fallback", "no failed step")
+        for conclusion in ("cancelled", "timed_out", "success", None):
+            self.assertEqual(self.watch(failed(NEXTEST, conclusion=conclusion)), "fallback", conclusion)
+        # the runner went away: the job has no end of its own
+        for end in (None, "failure", "cancelled"):
+            self.assertEqual(self.watch(failed(NEXTEST, end=end)), "fallback", end)
+        no_steps = failed(NEXTEST)
+        for steps in (None, [], "x"):
+            no_steps["jobs"][0]["steps"] = steps
+            self.assertEqual(self.watch(no_steps), "fallback", steps)
 
     def test_a_job_not_picked_up_in_time_falls_back(self):
         for status in ("queued", "waiting", "pending", "requested"):

@@ -5,7 +5,11 @@ use super::{
 };
 use crate::{database, store};
 use nunchiro_store::Store;
-use std::{collections::HashSet, path::Path, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::Arc,
+};
 
 fn said(e: impl std::fmt::Display) -> String {
     format!("ledger.json: {e}")
@@ -357,7 +361,7 @@ impl Ledger {
         let mut stored = self.read()?;
         let mut written = Ok(());
         let (home, db) = (self.home(), database::of(self.home())?);
-        let before: std::collections::HashMap<String, Task> = stored
+        let before: HashMap<String, Task> = stored
             .tasks
             .iter()
             .map(|t| (t.id.clone(), t.clone()))

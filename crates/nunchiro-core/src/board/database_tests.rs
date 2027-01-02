@@ -208,6 +208,10 @@ pub(crate) fn stop(at: &str) {
         let save: u32 = std::env::var("STORE_SAVE").unwrap().parse().unwrap();
         if LEFT.fetch_add(1, Ordering::Relaxed) + 1 == save {
             unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+            // This thread can run on for a moment before the signal ends it.
+            loop {
+                std::thread::park();
+            }
         }
     }
 }

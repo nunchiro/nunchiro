@@ -1,0 +1,3 @@
+{
+  "task {} has a worktree already; start the seat without --worktree": "cli: only `nunchiro agent start --item ... --worktree` sends the seat with a new worktree; the window's requests do not"
+}

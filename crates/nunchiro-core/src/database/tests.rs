@@ -165,7 +165,7 @@ fn an_export_of_a_moved_home_carries_what_the_database_holds_now() {
         e.left.push(task("t2", "closed after the move"));
         e.plans.insert(("/w".into(), false), Some(plan.into()));
     };
-    save::edit(&store, edit).unwrap();
+    crate::ledger::together(&home, || save::edit(&store, edit)).unwrap();
 
     let (file, fresh) = (dir.path().join("export"), dir.path().join("fresh"));
     crate::export::export(&home, &file).unwrap();

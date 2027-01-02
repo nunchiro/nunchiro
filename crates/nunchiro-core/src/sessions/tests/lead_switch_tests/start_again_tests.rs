@@ -1192,7 +1192,7 @@ fn a_terminal_gives_the_next_session_of_a_lead_no_higher_mode() {
             l.ran_in(ran);
             l.agent_ends();
             let start = StartSession {
-                permission_mode,
+                permission_mode: permission_mode.map(Into::into),
                 ..l.start()
             };
             let new = l.sent("", access, start);

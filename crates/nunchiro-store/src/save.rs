@@ -3,9 +3,11 @@ use crate::{
     schema,
     state::{Record, State},
 };
-use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use std::{
     collections::BTreeMap,
+    fs::File,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, RwLock},
     thread::ThreadId,
@@ -27,7 +29,7 @@ pub enum Started {
     Rule,
     Unknown,
 }
-/// Who changed something, and what made them: it stands in each history row of the save.
+/// Who changed something, and what made them: one row for each save.
 #[derive(Clone, Debug)]
 pub struct Cause {
     pub who: String,
@@ -38,18 +40,25 @@ pub struct Cause {
     pub app: String,
 }
 
-#[derive(Debug, PartialEq)]
+/// The texts of this crate name the step and a position, never a word or a name from a record.
+#[derive(Clone, Debug, PartialEq)]
 pub enum SaveError {
-    /// The caller's own error, or the error of an inner step that the caller did not pass on.
+    /// The caller's own words, or an edit that cannot be stored.
     Refused(String),
-    /// A save inside a save: pass the open `Tx` on instead.
+    /// A save inside a save: pass the open `Tx` on instead. It ends the outer save too.
     Nested,
     /// Certain: nothing changed.
     NotSaved(String),
     /// It may stand on the disk or not. The next save finds out before it does anything.
     Unclear(String),
     /// Another program changed the file. Nothing more is saved until it is opened again.
-    Closed(String),
+    Closed,
+}
+fn short(what: &str, text: &str, max: usize) -> Result<(), String> {
+    let n = text.len();
+    (n <= max)
+        .then_some(())
+        .ok_or_else(|| format!("{what} has {n} bytes, at most {max} are stored"))
 }
 
 type Key = (String, String);
@@ -57,7 +66,7 @@ type Key = (String, String);
 pub struct Tx<'a> {
     head: &'a State,
     records: BTreeMap<Key, Option<Record>>,
-    failed: Option<String>,
+    inside: &'a Mutex<Inside>,
 }
 impl Tx<'_> {
     pub fn get(&self, kind: &str, key: &str) -> Option<&Record> {
@@ -74,27 +83,34 @@ impl Tx<'_> {
         project: Option<&str>,
         body: String,
     ) -> Result<(), String> {
-        serde_json::from_str::<serde::de::IgnoredAny>(&body)
-            .map_err(|e| format!("{kind} {key}: {e}"))?;
-        let record = Record {
-            place,
-            project: project.map(Into::into),
-            body: body.into(),
-            n: 0,
-        };
-        self.records.insert((kind.into(), key.into()), Some(record));
-        Ok(())
+        self.step(|t| {
+            serde_json::from_str::<serde::de::IgnoredAny>(&body).map_err(|e| {
+                let (line, column) = (e.line(), e.column());
+                format!("a record is no JSON at line {line}, column {column}")
+            })?;
+            short("a project id", project.unwrap_or_default(), 64)?;
+            let record = Record {
+                place,
+                project: project.map(Into::into),
+                body: body.into(),
+                n: 0,
+            };
+            t.edit(kind, key, Some(record))
+        })
     }
-    pub fn remove(&mut self, kind: &str, key: &str) {
-        self.records.insert((kind.into(), key.into()), None);
+    pub fn remove(&mut self, kind: &str, key: &str) -> Result<(), String> {
+        self.step(|t| t.edit(kind, key, None))
+    }
+    fn edit(&mut self, kind: &str, key: &str, new: Option<Record>) -> Result<(), String> {
+        short("a kind", kind, 64)?;
+        short("a key", key, 1024)?;
+        self.records.insert((kind.into(), key.into()), new);
+        Ok(())
     }
     /// An inner step. Its error ends the whole save, also when the caller goes on.
     pub fn step<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
-        let out = f(self);
-        if let Err(e) = &out {
-            self.failed.get_or_insert_with(|| e.clone());
-        }
-        out
+        let inside = self.inside;
+        f(self).inspect_err(|e| guard(inside).fail(SaveError::Refused(e.clone())))
     }
 }
 
@@ -106,12 +122,14 @@ struct Plan {
     space: u64,
 }
 impl Plan {
-    fn of(head: &State, tx: Tx<'_>) -> Self {
+    fn of(head: &State, tx: Tx<'_>, cause: &Cause) -> Self {
         let mut next = head.clone();
         next.saves += 1;
-        // A row costs its own pages and the path to it in each tree, with splits.
+        // A row costs its own pages and the path to it, with splits. First the row of the save and the counters, for this
+        // save and for the one that may have to settle it.
         let pages = |bytes: usize| bytes as u64 / 4000 + 12;
-        let (mut changes, mut space) = (vec![], pages(0) * 2);
+        let said = cause.who.len() + cause.app.len() + cause.why.as_ref().map_or(0, String::len);
+        let (mut changes, mut space) = (vec![], pages(said) + pages(0) * 2);
         for (at, mut new) in tx.records {
             let old = head.get(&at.0, &at.1);
             let what = |r: &Record| (r.place, r.project.clone(), r.body.clone());
@@ -119,8 +137,12 @@ impl Plan {
                 continue;
             }
             next.n += 1;
-            let len = |r: Option<&Record>| r.map_or(0, |r| r.body.len());
-            space += pages(len(old)) + pages(len(new.as_ref())) + pages(0);
+            let name = at.0.len() + at.1.len();
+            let len = |r: Option<&Record>| {
+                let project = |r: &Record| r.project.as_ref().map_or(0, String::len);
+                r.map_or(0, |r| name + project(r) + r.body.len())
+            };
+            space += pages(len(old)) + pages(len(new.as_ref())) + pages(name);
             let kind = Arc::make_mut(next.records.entry(at.0.clone()).or_default());
             if let Some(r) = &mut new {
                 r.n = next.n;
@@ -143,7 +165,7 @@ enum Trouble {
     None,
     /// The COMMIT of this state ended with an error.
     Unsettled(State),
-    Closed(String),
+    Closed,
 }
 struct Writer {
     db: Connection,
@@ -156,26 +178,40 @@ enum Fail {
 }
 impl From<rusqlite::Error> for Fail {
     fn from(e: rusqlite::Error) -> Self {
-        Self::Before(e.to_string())
+        Self::Before(schema::plain("the task database took no change", &e))
     }
 }
 
-/// Lock order: `writer`, then `log`. `now` and `holder` are held for a moment only, never during disk work.
+/// The open save: who runs it, and the first error in it, so that no caller can lose one.
+#[derive(Default)]
+struct Inside {
+    thread: Option<ThreadId>,
+    failed: Option<SaveError>,
+}
+impl Inside {
+    fn fail(&mut self, e: SaveError) {
+        self.failed.get_or_insert(e);
+    }
+}
+
+/// Lock order: `writer`, then `log`. `now` and `inside` are held for a moment only, never during disk work.
 pub struct Store {
     wal: PathBuf,
     writer: Mutex<Writer>,
-    holder: Mutex<Option<ThreadId>>,
+    inside: Mutex<Inside>,
     /// A connection of its own: the log is emptied beside the saves.
     log: Mutex<Connection>,
     now: RwLock<Arc<State>>,
     pub(crate) limits: (u64, u64),
     #[cfg(test)]
     pub(crate) hook: Mutex<Option<crate::tests::Hook>>,
+    /// Last, so that it goes after both connections.
+    _owner: File,
 }
-struct Inside<'a>(&'a Store);
-impl Drop for Inside<'_> {
+struct Leave<'a>(&'a Mutex<Inside>);
+impl Drop for Leave<'_> {
     fn drop(&mut self) {
-        *guard(&self.0.holder) = None;
+        *guard(self.0) = Inside::default();
     }
 }
 /// A panic of a caller leaves only unsaved memory behind, so the lock stays usable.
@@ -190,29 +226,42 @@ impl Store {
     /// A new store at a free path; `id` must never have been used before.
     pub fn create(path: &Path, id: &str) -> Result<Self, String> {
         let path = schema::real(path)?;
+        let owner = schema::own(&path)?;
         schema::create(&path, id)?;
-        Self::open(&path)
+        Self::start(&path, owner)
     }
-    /// A file of another program or version is refused and stays as it is.
+    /// A file of another program or version is refused and stays as it is, and so is one that is open already.
     pub fn open(path: &Path) -> Result<Self, String> {
         let path = schema::real(path)?;
-        schema::look(&path)?;
-        let sql = |e: rusqlite::Error| format!("the task database cannot be opened: {e}");
-        let db = schema::connect(&path).map_err(sql)?;
-        schema::healthy(&db)?;
-        let now = State::load(&db).map_err(sql)?;
+        let owner = schema::own(&path)?;
+        Self::start(&path, owner)
+    }
+    /// `owner` comes before the first look at the file and stays until the last connection is closed.
+    fn start(path: &Path, owner: File) -> Result<Self, String> {
+        let sql = |e| schema::plain("the task database cannot be opened", &e);
+        schema::look(path)?;
+        let mut db = schema::connect(path, false)?;
+        let t = db.transaction().map_err(sql)?;
+        schema::healthy(&t)?;
+        let now = State::load(&t).map_err(sql)?;
+        drop(t);
+        let log = schema::connect(path, false)?;
+        for db in [&db, &log] {
+            schema::empty_at_close(db, true).map_err(sql)?;
+        }
         Ok(Self {
-            wal: schema::beside(&path, "-wal"),
-            log: Mutex::new(schema::connect(&path).map_err(sql)?),
+            wal: schema::beside(path, "-wal"),
+            log: Mutex::new(log),
             writer: Mutex::new(Writer {
                 db,
                 trouble: Trouble::None,
             }),
-            holder: Mutex::new(None),
+            inside: Mutex::default(),
             now: RwLock::new(now.into()),
             limits: (LOG_SOFT, LOG_HARD),
             #[cfg(test)]
             hook: Mutex::new(None),
+            _owner: owner,
         })
     }
     /// The last saved state. It never waits for a save. Take it once for each request, so that all its parts agree.
@@ -223,52 +272,64 @@ impl Store {
         *self.now.write().unwrap_or_else(|e| e.into_inner()) = next.into();
     }
 
-    /// Runs `f` on the last saved state and saves its edits and their history rows together. The number
-    /// is that of the last change. Nothing to change writes nothing.
+    /// Runs `f` on the last saved state and saves its edits and their history rows together. The number is that of the last
+    /// change. Nothing to change writes nothing.
     pub fn save<T>(
         &self,
         cause: &Cause,
         f: impl FnOnce(&mut Tx<'_>) -> Result<T, String>,
     ) -> Result<(T, i64), SaveError> {
-        let me = std::thread::current().id();
-        if *guard(&self.holder) == Some(me) {
+        let me = Some(std::thread::current().id());
+        let mut inside = guard(&self.inside);
+        if inside.thread == me {
+            inside.fail(SaveError::Nested);
             return Err(SaveError::Nested);
         }
+        drop(inside);
+        let why = cause.why.as_deref().unwrap_or_default();
+        for (what, text, max) in [
+            ("who", &*cause.who, 256),
+            ("app", &cause.app, 256),
+            ("why", why, 1024),
+        ] {
+            short(what, text, max).map_err(SaveError::Refused)?;
+        }
         let mut writer = guard(&self.writer);
-        *guard(&self.holder) = Some(me);
-        let _inside = Inside(self);
+        guard(&self.inside).thread = me;
+        let _leave = Leave(&self.inside);
         self.ready(&mut writer)?;
         let head = self.read();
         let mut tx = Tx {
             head: &head,
             records: BTreeMap::new(),
-            failed: None,
+            inside: &self.inside,
         };
         let out = f(&mut tx).map_err(SaveError::Refused)?;
-        if let Some(e) = tx.failed.take() {
-            return Err(SaveError::Refused(e));
+        if let Some(e) = guard(&self.inside).failed.take() {
+            return Err(e);
         }
-        let plan = Plan::of(&head, tx);
-        if plan.changes.is_empty() {
-            return Ok((out, head.n));
-        }
-        self.room(&writer.db, plan.space)?;
+        let plan = Plan::of(&head, tx, cause);
         let (n, saves) = (plan.next.n, plan.next.saves);
-        match self.write(&mut writer.db, &head, &plan, cause) {
+        let done = if plan.changes.is_empty() {
+            // "Nothing to change" is true only for the newest state.
+            self.same(&writer.db, &head)
+        } else {
+            self.room(&writer.db, plan.space)?;
+            self.write(&mut writer.db, &head, &plan, cause)
+        };
+        match done {
+            Ok(()) if plan.changes.is_empty() => {}
             Ok(()) => self.publish(plan.next),
             Err(Fail::Before(e)) => return Err(SaveError::NotSaved(e)),
             Err(Fail::Foreign) => return Err(self.close(&mut writer)),
             Err(Fail::Commit(e)) => {
+                let e = schema::plain("the end of the save failed", &e);
                 writer.trouble = Trouble::Unsettled(plan.next);
-                // With a full disk the last page, the one that makes the save count, was not written.
-                let full = e.sqlite_error_code() == Some(ErrorCode::DiskFull);
                 match self.ready(&mut writer) {
                     Ok(()) if self.read().saves == saves => {}
-                    Err(SaveError::NotSaved(_)) if !full => {
-                        return Err(SaveError::Unclear(e.to_string()));
-                    }
-                    Err(closed @ SaveError::Closed(_)) => return Err(closed),
-                    _ => return Err(SaveError::NotSaved(e.to_string())),
+                    Ok(()) => return Err(SaveError::NotSaved(e)),
+                    Err(SaveError::Closed) => return Err(SaveError::Closed),
+                    Err(_) => return Err(SaveError::Unclear(e)),
                 }
             }
         }
@@ -280,15 +341,14 @@ impl Store {
     fn ready(&self, w: &mut Writer) -> Result<(), SaveError> {
         let next = match &w.trouble {
             Trouble::None => return Ok(()),
-            Trouble::Closed(e) => return Err(SaveError::Closed(e.clone())),
+            Trouble::Closed => return Err(SaveError::Closed),
             Trouble::Unsettled(next) => next.clone(),
         };
         let now = self.read();
         match self.settle(&mut w.db) {
             Err(e) => {
-                return Err(SaveError::NotSaved(format!(
-                    "the save before is not settled: {e}"
-                )));
+                let e = schema::plain("the save before is not settled", &e);
+                return Err(SaveError::NotSaved(e));
             }
             Ok(s) if s == (next.n, next.saves) => self.publish(next),
             Ok(s) if s == (now.n, now.saves) => {}
@@ -301,24 +361,35 @@ impl Store {
         let t = begin(db)?;
         let sql = "UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'settled'";
         t.execute(sql, [])?;
-        let seen = (schema::number(&t, "head")?, schema::number(&t, "save")?);
+        let seen = schema::numbers(&t)?;
         self.commit(t)?;
         Ok(seen)
     }
     fn close(&self, w: &mut Writer) -> SaveError {
-        let why = "another program changed the task database".to_string();
-        w.trouble = Trouble::Closed(why.clone());
-        SaveError::Closed(why)
+        w.trouble = Trouble::Closed;
+        SaveError::Closed
+    }
+    /// An alarm: a program that does not know the owner lock changed the file.
+    fn same(&self, db: &Connection, head: &State) -> Result<(), Fail> {
+        let same = schema::numbers(db)? == (head.n, head.saves);
+        same.then_some(()).ok_or(Fail::Foreign)
     }
 
-    fn log_size(&self) -> u64 {
-        std::fs::metadata(&self.wal).map_or(0, |m| m.len())
+    fn fits(&self, space: u64, limit: u64) -> Result<bool, SaveError> {
+        let size = match std::fs::metadata(&self.wal) {
+            Ok(m) => m.len(),
+            Err(e) if e.kind() == ErrorKind::NotFound => 0,
+            Err(_) => {
+                let why = "the size of the log of the task database cannot be read";
+                return Err(SaveError::NotSaved(why.into()));
+            }
+        };
+        Ok(size + space <= limit)
     }
     /// Counted before the first byte: afterwards one large save could already be over the limit.
     fn room(&self, db: &Connection, space: u64) -> Result<(), SaveError> {
         let (soft, hard) = self.limits;
-        let fits = |limit: u64| self.log_size() + space <= limit;
-        if fits(soft) {
+        if self.fits(space, soft)? {
             return Ok(());
         }
         if space > hard {
@@ -326,7 +397,7 @@ impl Store {
                 "this change is too large for one save".into(),
             ));
         }
-        let beside = if fits(hard) {
+        let beside = if self.fits(space, hard)? {
             self.log.try_lock().ok() // being emptied now, and there is room: no wait
         } else {
             Some(guard(&self.log))
@@ -334,7 +405,7 @@ impl Store {
         if beside.is_some() {
             let _ = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         }
-        if fits(hard) {
+        if self.fits(space, hard)? {
             return Ok(());
         }
         let why = "the log of the task database is full and cannot be emptied";
@@ -344,7 +415,7 @@ impl Store {
     pub fn tidy(&self) -> Result<(), String> {
         let log = guard(&self.log);
         let done = log.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()));
-        done.map_err(|e| e.to_string())
+        done.map_err(|e| schema::plain("the log was not emptied", &e))
     }
 
     fn write(
@@ -355,9 +426,7 @@ impl Store {
         cause: &Cause,
     ) -> Result<(), Fail> {
         let t = begin(db)?;
-        if (schema::number(&t, "head")?, schema::number(&t, "save")?) != (head.n, head.saves) {
-            return Err(Fail::Foreign);
-        }
+        self.same(&t, head)?;
         let at = SystemTime::now().duration_since(UNIX_EPOCH);
         let at = at.map_or(0, |d| d.as_millis() as i64);
         let started = match cause.started {
@@ -367,32 +436,24 @@ impl Store {
             Started::Rule => "rule",
             Started::Unknown => "unknown",
         };
+        let Cause { who, why, app, .. } = cause;
+        t.execute(
+            "INSERT INTO save VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![plan.next.saves, at, who, started, why, app],
+        )?;
         let mut put = t.prepare(
             "INSERT INTO record VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (kind, key) DO UPDATE SET
              place = excluded.place, project = excluded.project, body = excluded.body, n = excluded.n",
         )?;
         let mut cut = t.prepare("DELETE FROM record WHERE kind = ?1 AND key = ?2")?;
-        let mut row = t.prepare(
-            "INSERT INTO change VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL, NULL)",
-        )?;
+        let mut row = t.prepare("INSERT INTO change VALUES (?1, ?2, ?3, ?4, NULL, NULL)")?;
         for (i, ((kind, key), record)) in plan.changes.iter().enumerate() {
             let n = head.n + 1 + i as i64;
             match record {
                 Some(r) => put.execute(params![kind, key, r.place, r.project, &*r.body, n])?,
                 None => cut.execute([kind, key])?,
             };
-            let Cause { who, why, app, .. } = cause;
-            row.execute(params![
-                n,
-                plan.next.saves,
-                at,
-                who,
-                started,
-                why,
-                app,
-                kind,
-                key
-            ])?;
+            row.execute(params![n, plan.next.saves, kind, key])?;
         }
         for (key, value) in [("head", plan.next.n), ("save", plan.next.saves)] {
             t.execute(

@@ -37,20 +37,33 @@ fn body(state: &State, key: &str) -> Option<String> {
 fn after_a_stop(path: &Path, dir: &Path) -> Arc<State> {
     let copy = dir.join("stopped.db");
     for end in ["", "-wal"] {
-        let _ = fs::copy(schema::beside(path, end), schema::beside(&copy, end));
+        fs::copy(schema::beside(path, end), schema::beside(&copy, end)).unwrap();
     }
     let state = Store::open(&copy).unwrap().read();
-    for end in ["", "-wal", "-shm"] {
+    // Read without the store: no number is missing or twice, and each record names the last change of its key.
+    let wrong = "SELECT abs((SELECT value FROM meta WHERE key = 'head') - (SELECT count(*) FROM change))
+        + abs((SELECT value FROM meta WHERE key = 'head') - (SELECT coalesce(max(n), 0) FROM change))
+        + abs((SELECT value FROM meta WHERE key = 'save') - (SELECT count(DISTINCT save) FROM change))
+        + (SELECT count(*) FROM record r WHERE n IS NOT
+            (SELECT max(n) FROM change c WHERE c.kind = r.kind AND c.key = r.key))";
+    let db = Connection::open(&copy).unwrap();
+    let wrong: f64 = db.query_row(wrong, [], |r| r.get(0)).unwrap();
+    assert_eq!(wrong, 0.0);
+    drop(db);
+    for end in ["", "-wal", "-shm", ".lock"] {
         let _ = fs::remove_file(schema::beside(&copy, end));
     }
     state
+}
+fn log_of(path: &Path) -> u64 {
+    fs::metadata(schema::beside(path, "-wal")).map_or(0, |m| m.len())
 }
 fn error(code: i32) -> rusqlite::Error {
     rusqlite::Error::SqliteFailure(ffi::Error::new(code), None)
 }
 
 #[test]
-fn a_save_is_whole_or_nothing() {
+fn a_save_is_whole_and_its_edits_are_seen_inside_only() {
     let dir = tempfile::tempdir().unwrap();
     let (store, path) = fresh(dir.path());
     let (_, n) = store
@@ -60,53 +73,23 @@ fn a_save_is_whole_or_nothing() {
                 "t1",
                 1,
                 None,
-                r#"{"title":"two words","state":"open","new":[1]}"#.into(),
+                r#"{"state":"open","new":[1]}"#.into(),
             )?;
-            t.put("card", "c1", 0, None, "{}".into())?;
-            Ok(())
+            t.put("card", "c1", 0, None, "{}".into())
         })
         .unwrap();
     assert_eq!(n, 2);
     let first = store.read();
-
-    // None of these changes anything, in memory or on the disk.
-    let refused = |r: Result<((), i64), SaveError>| r.unwrap_err();
-    let own = store.save(&cause(), |t| {
-        t.remove("task", "t1");
-        Err("no".into())
-    });
-    assert_eq!(refused(own), SaveError::Refused("no".into()));
-    let ignored = store.save(&cause(), |t| {
-        t.remove("card", "c1");
-        let _ = t.step(|_| Err::<(), _>("inner".into()));
-        Ok(())
-    });
-    assert_eq!(refused(ignored), SaveError::Refused("inner".into()));
-    let nested = store.save(&cause(), |_| {
-        assert_eq!(put(&store, "t9", "x"), Err(SaveError::Nested));
-        Ok(())
-    });
-    assert_eq!(nested, Ok(((), 2)));
-    let no_json = store.save(&cause(), |t| t.put("task", "t1", 0, None, "{".into()));
-    assert!(matches!(refused(no_json), SaveError::Refused(_)));
     let same = first.get("task", "t1").unwrap().body.to_string();
     let same = store.save(&cause(), |t| t.put("task", "t1", 1, None, same));
     assert_eq!(same, Ok(((), 2)));
-    assert_eq!(
-        (&store.read(), &after_a_stop(&path, dir.path())),
-        (&first, &first)
-    );
+    assert_eq!(store.read(), first);
+    assert_eq!(after_a_stop(&path, dir.path()), first);
 
-    // The edits of a save are seen inside it only; a removed record leaves its history and its number.
+    // A removed record leaves its history and its number.
     let seen = store.save(&cause(), |t| {
-        t.put(
-            "task",
-            "t1",
-            1,
-            None,
-            r#"{"title":"two words","state":"done"}"#.into(),
-        )?;
-        t.remove("card", "c1");
+        t.put("task", "t1", 1, None, r#"{"state":"done"}"#.into())?;
+        let _ = t.remove("card", "c1");
         assert_eq!(body(&store.read(), "t1"), body(&first, "t1"));
         Ok(t.get("card", "c1").is_none() && t.get("task", "t1") != first.get("task", "t1"))
     });
@@ -117,16 +100,58 @@ fn a_save_is_whole_or_nothing() {
     assert_eq!(Store::open(&path).unwrap().read(), last);
     let db = Connection::open(&path).unwrap();
     let mut rows = db
-        .prepare("SELECT n || kind || save || started FROM change")
+        .prepare("SELECT n || c.kind || save || started || who FROM change c JOIN save s ON s.id = save ORDER BY n")
         .unwrap();
     let rows: Result<Vec<String>, _> = rows.query_map([], |r| r.get(0)).unwrap().collect();
     let want = [
-        "1card1button",
-        "2task1button",
-        "3card2button",
-        "4task2button",
+        "1card1buttonuser",
+        "2task1buttonuser",
+        "3card2buttonuser",
+        "4task2buttonuser",
     ];
     assert_eq!(rows.unwrap(), want);
+}
+
+#[test]
+fn an_error_inside_ends_the_whole_save_also_when_it_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, path) = fresh(dir.path());
+    put(&store, "a", "old").unwrap();
+    let first = store.read();
+    type Inner = fn(&Store, &mut Tx<'_>) -> Result<(), String>;
+    let inner: [(&str, Inner); 5] = [
+        ("its own error", |_, _| Err("no".into())),
+        ("bad JSON", |_, t| {
+            let _ = t.put("task", "b", 0, None, "{".into());
+            Ok(())
+        }),
+        ("a step", |_, t| {
+            let _ = t.step(|_| Err::<(), _>("inner".into()));
+            Ok(())
+        }),
+        ("a save inside", |s, _| {
+            assert_eq!(put(s, "b", "x"), Err(SaveError::Nested));
+            Ok(())
+        }),
+        ("a key that is too long", |_, t| {
+            let _ = t.put("task", &"k".repeat(1025), 0, None, "1".into());
+            Ok(())
+        }),
+    ];
+    let mut wrong = vec![];
+    for (name, inner) in inner {
+        let said = store.save(&cause(), |t| {
+            let _ = t.remove("task", "a");
+            inner(&store, t)
+        });
+        let ended = matches!(said, Err(SaveError::Refused(_) | SaveError::Nested));
+        if !ended || store.read() != first || after_a_stop(&path, dir.path()) != first {
+            wrong.push(name);
+            let _ = put(&store, "a", "old");
+        }
+    }
+    assert!(wrong.is_empty(), "half a save: {wrong:?}");
+    assert_eq!(put(&store, "a", "new"), Ok(2)); // nothing of them is left behind
 }
 
 #[test]
@@ -165,7 +190,8 @@ fn an_error_of_commit_is_settled_before_anything_else() {
         ("kept", true, IO, true, "saved", "new"),
         ("lost, then unclear", false, IO, false, "unclear", "old"),
         ("kept, then unclear", true, IO, false, "unclear", "new"),
-        ("full disk", false, FULL, false, "not saved", "old"),
+        ("full disk", false, FULL, false, "unclear", "old"),
+        ("kept on a full disk", true, FULL, false, "unclear", "new"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let (store, path) = fresh(dir.path());
@@ -189,6 +215,9 @@ fn an_error_of_commit_is_settled_before_anything_else() {
         assert_eq!(said, answer, "{name}");
         let shown = if answer == "saved" { "new" } else { "old" };
         assert_eq!(body(&store.read(), "a").unwrap(), shown, "{name}");
+        // A stop now, before another save: the disk decides.
+        let found = after_a_stop(&path, dir.path());
+        assert_eq!(body(&found, "a").unwrap(), stands, "{name}");
         // The next change builds on what the disk really holds and never uses its number again.
         let n = put(&store, "b", "x").unwrap();
         assert_eq!(n, if stands == "new" { 3 } else { 2 }, "{name}");
@@ -198,38 +227,50 @@ fn an_error_of_commit_is_settled_before_anything_else() {
 }
 
 #[test]
-fn another_program_in_the_file_stops_the_save() {
+fn a_store_has_one_owner_from_before_the_first_look() {
     let dir = tempfile::tempdir().unwrap();
     let (store, path) = fresh(dir.path());
+    assert!(Store::open(&path).is_err());
+    assert!(Store::create(&path, "store-2").is_err());
+    put(&store, "a", "x").unwrap();
+    drop(store);
+    assert_eq!(Store::open(&path).unwrap().read().n, 1);
+}
+
+/// A program that does not know the lock, such as the command line of SQLite.
+#[test]
+fn a_foreign_change_closes_the_store_also_for_a_save_without_a_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, path) = fresh(dir.path());
+    put(&store, "a", "old").unwrap();
     let other = Connection::open(&path).unwrap();
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
     assert!(matches!(put(&store, "a", "x"), Err(SaveError::NotSaved(_))));
-    other
-        .execute_batch("UPDATE meta SET value = '9' WHERE key = 'head'; COMMIT")
-        .unwrap();
-    for _ in 0..2 {
-        assert!(matches!(put(&store, "a", "x"), Err(SaveError::Closed(_))));
+    let change =
+        "UPDATE record SET body = '1'; UPDATE meta SET value = '2' WHERE key = 'head'; COMMIT";
+    other.execute_batch(change).unwrap();
+    for body in ["old", "x"] {
+        let said = put(&store, "a", body);
+        assert!(
+            format!("{said:?}").starts_with("Err(Closed"),
+            "{body}: {said:?}"
+        );
     }
-    assert_eq!(store.read().n, 0);
+    assert_eq!(store.read().n, 1);
 }
 
 #[test]
-fn the_log_keeps_its_limit_and_the_space_is_counted_before() {
+fn the_log_keeps_its_limit() {
+    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let (mut store, path) = fresh(dir.path());
-    let log = || fs::metadata(schema::beside(&path, "-wal")).map_or(0, |m| m.len());
     let hard = 2 << 20;
     store.limits = (1 << 20, hard);
     let text = |i: usize| "x".repeat([10, 5_000, 90_000][i % 3]);
     for i in 0..120 {
         put(&store, &format!("k{}", i % 40), &text(i)).unwrap();
-        assert!(log() <= hard, "save {i}: {}", log());
+        assert!(log_of(&path) <= hard, "save {i}: {}", log_of(&path));
     }
-    assert!(matches!(
-        put(&store, "big", &"x".repeat(3 << 20)),
-        Err(SaveError::NotSaved(_))
-    ));
-
     // A reader in another program keeps the log from being emptied: saves go on up to the limit, then none is half made.
     let other = Connection::open(&path).unwrap();
     other
@@ -237,14 +278,101 @@ fn the_log_keeps_its_limit_and_the_space_is_counted_before() {
         .unwrap();
     let full = (0..200).find_map(|i| put(&store, "a", &format!("{i}{}", text(2))).err());
     assert!(matches!(full, Some(SaveError::NotSaved(_))), "{full:?}");
-    assert!(log() <= hard, "{}", log());
+    assert!(log_of(&path) <= hard, "{}", log_of(&path));
     assert_eq!(after_a_stop(&path, dir.path()), store.read());
     other.execute_batch("COMMIT").unwrap();
     put(&store, "a", "after").unwrap();
-    assert!(log() < hard / 2);
-
+    assert!(log_of(&path) < hard / 2);
     store.tidy().unwrap();
     assert_eq!(after_a_stop(&path, dir.path()), store.read());
+
+    let mode = |m| fs::set_permissions(dir.path(), fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    let blind = put(&store, "a", "its size cannot be read");
+    mode(0o700);
+    assert!(matches!(blind, Err(SaveError::NotSaved(_))), "{blind:?}");
+}
+
+/// Each save is made once to see what it really writes. Then a log with one byte less room must refuse it.
+#[test]
+fn every_stored_byte_is_counted_before_a_save() {
+    let long = || Cause {
+        why: Some("w".repeat(1 << 20)),
+        ..cause()
+    };
+    let mut wrong = vec![];
+    for (name, cause, rows, key, body) in [
+        ("many small rows", cause(), 300, 4, 1),
+        ("long keys", cause(), 300, 1_000, 1),
+        ("large bodies", cause(), 4, 4, 400_000),
+        ("a long reason", long(), 20, 4, 1),
+    ] {
+        let save = |hard: u64| {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut store, path) = fresh(dir.path());
+            store.limits = (0, hard);
+            let said = store.save(&cause, |t| {
+                for i in 0..rows {
+                    t.put("task", &format!("{i:0key$}"), i, None, "1".repeat(body))?;
+                }
+                Ok(())
+            });
+            (said.is_ok(), log_of(&path))
+        };
+        let (saved, wrote) = save(1 << 30);
+        println!("{name}: saved {saved}, log {wrote}");
+        // Not saved with so much room: an input over its limit, and then it must not have written.
+        let counted = match saved {
+            true => !save(wrote - 1).0,
+            false => wrote < 100_000,
+        };
+        if !counted {
+            wrong.push(name);
+        }
+    }
+    assert!(wrong.is_empty(), "not counted: {wrong:?}");
+}
+
+#[test]
+fn no_error_names_a_record() {
+    const SECRET: &str = "hunter2";
+    let dir = tempfile::tempdir().unwrap();
+    let (store, path) = fresh(dir.path());
+    let run = |f: fn(&mut Tx<'_>) -> Result<(), String>| store.save(&cause(), f).unwrap_err();
+    let mut said = vec![
+        run(|t| {
+            t.put(
+                SECRET,
+                SECRET,
+                0,
+                None,
+                format!("{{\"{SECRET}\": {SECRET}}}"),
+            )
+        }),
+        run(|t| t.put("task", &SECRET.repeat(200), 0, None, "1".into())),
+        run(|t| t.put(&SECRET.repeat(20), "k", 0, None, "1".into())),
+        run(|t| t.put("task", "k", 0, Some(&SECRET.repeat(20)), "1".into())),
+        // No such project: the error comes from SQLite.
+        run(|t| t.put("task", SECRET, 0, Some(SECRET), format!("\"{SECRET}\""))),
+    ];
+    let why = Some(SECRET.repeat(200));
+    said.push(
+        store
+            .save(&Cause { why, ..cause() }, |_| Ok(()))
+            .unwrap_err(),
+    );
+    let mut words = format!("{said:?}{:?}", Store::open(&path).err());
+    drop(store);
+    let bytes = fs::read(&path).unwrap();
+    fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+    for path in [
+        path,
+        dir.path().join("none.db"),
+        dir.path().join(SECRET).join("none.db"),
+    ] {
+        words += &Store::open(&path).err().unwrap();
+    }
+    assert!(!words.contains(SECRET), "{words}");
 }
 
 #[test]
@@ -276,6 +404,19 @@ fn a_foreign_file_is_refused_and_stays_as_it_is() {
     assert!(Store::open(&link).is_err());
     assert!(Store::open(&dir.path().join("none.db")).is_err());
     assert!(!dir.path().join("none.db").exists());
+    // The main file is ours, but the version that counts stands in the log.
+    let newer = dir.path().join("newer.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA user_version = 2").unwrap();
+    for end in ["", "-wal"] {
+        fs::copy(schema::beside(&path, end), schema::beside(&newer, end)).unwrap();
+    }
+    let both = || ["", "-wal"].map(|end| fs::read(schema::beside(&newer, end)).unwrap());
+    let before = both();
+    let said = Store::open(&newer).err().unwrap_or_default();
+    assert!(said.contains("version 2"), "{said}");
+    assert_eq!(both(), before);
+    drop(db);
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,

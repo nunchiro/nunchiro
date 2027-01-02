@@ -1,5 +1,5 @@
 //! The tables, and how a file is made and opened.
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, config::DbConfig};
 use std::{
     ffi::OsString,
     fs::{File, OpenOptions},
@@ -20,9 +20,11 @@ CREATE TABLE record (kind TEXT NOT NULL, key TEXT NOT NULL, place INTEGER NOT NU
   body TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (kind, key)) STRICT, WITHOUT ROWID;
 CREATE TABLE line (source TEXT NOT NULL, place INTEGER NOT NULL, why TEXT NOT NULL CHECK (why IN ('ok', 'damaged', 'tail')),
   project TEXT REFERENCES project (id), bytes BLOB NOT NULL, PRIMARY KEY (source, place)) STRICT, WITHOUT ROWID;
-CREATE TABLE change (n INTEGER PRIMARY KEY, save INTEGER NOT NULL, at INTEGER NOT NULL, who TEXT NOT NULL,
+CREATE TABLE save (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, who TEXT NOT NULL,
   started TEXT NOT NULL CHECK (started IN ('button', 'command', 'schedule', 'rule', 'unknown')), why TEXT,
-  app TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, was TEXT, now TEXT) STRICT;
+  app TEXT NOT NULL) STRICT;
+CREATE TABLE change (n INTEGER PRIMARY KEY, save INTEGER NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, was TEXT,
+  now TEXT) STRICT;
 CREATE TABLE words (n INTEGER PRIMARY KEY, save INTEGER NOT NULL, at INTEGER NOT NULL, who TEXT NOT NULL, session TEXT,
   whose TEXT NOT NULL CHECK (whose IN ('owner', 'review')), kind TEXT NOT NULL, key TEXT NOT NULL, part TEXT NOT NULL,
   text TEXT NOT NULL, heard INTEGER NOT NULL CHECK (heard IN (0, 1)), outside TEXT) STRICT;
@@ -31,9 +33,32 @@ CREATE TABLE to_send (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('q
   save INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 ";
 
-pub(crate) fn number(db: &Connection, key: &str) -> rusqlite::Result<i64> {
-    let sql = "SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?1";
-    db.query_row(sql, [key], |r| r.get(0))
+/// The number of the last change, and of the last save.
+pub(crate) fn numbers(db: &Connection) -> rusqlite::Result<(i64, i64)> {
+    let sql = "SELECT CAST(h.value AS INTEGER), CAST(s.value AS INTEGER) FROM meta h, meta s
+               WHERE h.key = 'head' AND s.key = 'save'";
+    db.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
+}
+
+/// The words of SQLite and of its crate can hold a path or a value, so only the code goes on.
+pub(crate) fn plain(what: &str, e: &rusqlite::Error) -> String {
+    match e.sqlite_error() {
+        Some(e) => format!("{what}: SQLite error {}", e.extended_code),
+        None => format!("{what}: an unexpected value"),
+    }
+}
+
+/// One owner of the database, also against a second one in this process: two would answer each other's saves. The lock
+/// file is never removed, else two owners could hold two files of one name.
+pub(crate) fn own(path: &Path) -> Result<File, String> {
+    let mut lock = OpenOptions::new();
+    let lock = lock.create(true).truncate(false).read(true).write(true);
+    let lock = lock.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    let file = lock.open(beside(path, ".lock"));
+    let file = file.map_err(|e| format!("the lock of the task database: {}", e.kind()))?;
+    file.try_lock()
+        .map_err(|_| "the task database is open already")?;
+    Ok(file)
 }
 
 pub(crate) fn beside(path: &Path, end: &str) -> PathBuf {
@@ -48,7 +73,9 @@ pub(crate) fn real(path: &Path) -> Result<PathBuf, String> {
         return Err("the database needs a folder and a name".into());
     };
     let folder = folder.canonicalize();
-    Ok(folder.map_err(|e| e.to_string())?.join(name))
+    Ok(folder
+        .map_err(|e| format!("the folder of the task database: {}", e.kind()))?
+        .join(name))
 }
 
 /// A new empty store. A stop in the middle leaves a file that `look` refuses or that has no tables: make it under
@@ -56,9 +83,10 @@ pub(crate) fn real(path: &Path) -> Result<PathBuf, String> {
 pub(crate) fn create(path: &Path, id: &str) -> Result<(), String> {
     let mut new = OpenOptions::new();
     let file = new.write(true).create_new(true).mode(0o600).open(path);
-    drop(file.map_err(|e| e.to_string())?);
+    let io = |e: std::io::Error| format!("the task database cannot be made: {}", e.kind());
+    drop(file.map_err(io)?);
+    let db = connect(path, true)?;
     (|| {
-        let db = connect(path)?;
         db.execute_batch(&format!("BEGIN IMMEDIATE; {TABLES}"))?;
         for (key, value) in [
             ("store", id),
@@ -72,38 +100,62 @@ pub(crate) fn create(path: &Path, id: &str) -> Result<(), String> {
         db.execute_batch(&format!(
             "PRAGMA application_id = {APPLICATION}; PRAGMA user_version = {SCHEMA}; COMMIT;"
         ))?;
+        empty_at_close(&db, true)?;
         db.close().map_err(|(_, e)| e)
     })()
-    .map_err(|e: rusqlite::Error| e.to_string())?;
+    .map_err(|e| plain("the task database cannot be made", &e))?;
     let folder = File::open(path.parent().unwrap_or(Path::new(".")));
-    folder.and_then(|f| f.sync_all()).map_err(|e| e.to_string())
+    folder.and_then(|f| f.sync_all()).map_err(io)
 }
 
-/// Is this a store of this version? Read from the header, because SQLite itself can change a file that it only opens.
+/// Is this a store, by the header of the main file? SQLite itself can change a file that it only opens. The log can hold a
+/// newer header: `connect` looks again.
 pub(crate) fn look(path: &Path) -> Result<(), String> {
     let mut head = [0; 100];
     let mut read = OpenOptions::new();
     read.read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     let file = read.open(path).and_then(|mut f| f.read_exact(&mut head));
-    file.map_err(|e| format!("the task database cannot be read: {e}"))?;
+    file.map_err(|e| format!("the task database cannot be read: {}", e.kind()))?;
     let word = |at: usize| u32::from_be_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
-    if !head.starts_with(b"SQLite format 3\0") || word(68) != APPLICATION {
+    if !head.starts_with(b"SQLite format 3\0") || word(68) != APPLICATION || head[16..18] != [16, 0]
+    {
         return Err("this is no task database of Nunchiro".into());
     }
-    match word(60) {
-        SCHEMA => Ok(()),
-        v => Err(format!(
-            "the task database has version {v}, this build reads {SCHEMA}"
-        )),
+    version(word(60))
+}
+fn version(found: u32) -> Result<(), String> {
+    if found == SCHEMA {
+        return Ok(());
     }
+    let known = format!("this build reads {SCHEMA}");
+    Err(format!("the task database has version {found}, {known}"))
 }
 
-pub(crate) fn connect(path: &Path) -> rusqlite::Result<Connection> {
+/// Whether the last close moves the log into the file. Off until the file is known to be ours: that move is a write.
+pub(crate) fn empty_at_close(db: &Connection, on: bool) -> rusqlite::Result<()> {
+    let off = DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
+    db.set_db_config(off, !on).map(drop)
+}
+
+pub(crate) fn connect(path: &Path, new: bool) -> Result<Connection, String> {
+    let sql = |e| plain("the task database cannot be opened", &e);
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
         | OpenFlags::SQLITE_OPEN_NO_MUTEX
         | OpenFlags::SQLITE_OPEN_NOFOLLOW;
-    let db = Connection::open_with_flags(path, flags)?;
+    let db = Connection::open_with_flags(path, flags).map_err(sql)?;
+    empty_at_close(&db, false).map_err(sql)?;
+    if !new {
+        let now = |name| db.pragma_query_value(None, name, |r| r.get(0)).map_err(sql);
+        if now("application_id")? != APPLICATION {
+            return Err("this is no task database of Nunchiro".into());
+        }
+        version(now("user_version")?)?;
+    }
+    settings(&db).map_err(sql)?;
+    Ok(db)
+}
+fn settings(db: &Connection) -> rusqlite::Result<()> {
     // Another program in the file is an error at once, never a wait under the locks of the caller.
     db.busy_timeout(Duration::ZERO)?;
     db.pragma_update(None, "journal_mode", "wal")?;
@@ -115,15 +167,13 @@ pub(crate) fn connect(path: &Path) -> rusqlite::Result<Connection> {
     db.pragma_update(None, "wal_autocheckpoint", 0)?;
     // A page that leaves the cache early is written twice, and then the space counted before a save is too small.
     db.pragma_update(None, "cache_spill", false)?;
-    db.pragma_update(None, "foreign_keys", true)?;
-    Ok(db)
+    db.pragma_update(None, "foreign_keys", true)
 }
 
 pub(crate) fn healthy(db: &Connection) -> Result<(), String> {
     let said = db.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0));
     match said {
         Ok(s) if s == "ok" => Ok(()),
-        Ok(s) => Err(format!("the task database is damaged: {s}")),
-        Err(e) => Err(format!("the task database is damaged: {e}")),
+        _ => Err("the task database is damaged".into()),
     }
 }

@@ -34,6 +34,7 @@ impl State {
         all
     }
 
+    /// Inside one transaction, so that the records belong to the numbers.
     pub(crate) fn load(db: &Connection) -> rusqlite::Result<Self> {
         let mut records: BTreeMap<String, BTreeMap<String, Record>> = BTreeMap::new();
         let mut rows = db.prepare("SELECT kind, key, place, project, body, n FROM record")?;
@@ -48,9 +49,10 @@ impl State {
             let kind = records.entry(r.get(0)?).or_default();
             kind.insert(r.get(1)?, record);
         }
+        let (n, saves) = crate::schema::numbers(db)?;
         Ok(Self {
-            n: crate::schema::number(db, "head")?,
-            saves: crate::schema::number(db, "save")?,
+            n,
+            saves,
             records: records.into_iter().map(|(k, r)| (k, r.into())).collect(),
         })
     }

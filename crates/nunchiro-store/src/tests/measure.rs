@@ -10,6 +10,12 @@ fn hdiutil(args: &[&str]) {
         String::from_utf8_lossy(&done.stderr)
     );
 }
+fn free(at: &Path) -> u64 {
+    let df = Command::new("df").arg("-k").arg(at).output().unwrap();
+    let said = String::from_utf8(df.stdout).unwrap();
+    let mut row = said.lines().last().unwrap().split_whitespace();
+    row.nth(3).unwrap().parse::<u64>().unwrap() * 1024
+}
 struct Disk(PathBuf);
 impl Drop for Disk {
     fn drop(&mut self) {
@@ -39,7 +45,12 @@ fn a_really_full_disk_loses_nothing_and_saving_goes_on_after_it() {
             let before = store.read();
             match put(&store, &format!("{round}-{i}"), &"y".repeat(20_000)) {
                 Ok(_) => continue,
-                Err(SaveError::NotSaved(_)) => refused += 1,
+                Err(SaveError::NotSaved(e) | SaveError::Unclear(e)) => {
+                    // 13 is "full"; and the disk itself says it.
+                    assert!(e.ends_with("SQLite error 13"), "{e}");
+                    assert!(free(&at) < 1 << 20, "{} bytes free", free(&at));
+                    refused += 1;
+                }
                 Err(e) => panic!("{e:?}"),
             }
             assert_eq!(store.read(), before);

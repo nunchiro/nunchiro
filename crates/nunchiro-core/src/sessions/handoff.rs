@@ -1156,11 +1156,11 @@ pub(super) fn check_running_target(
     existing: &str,
 ) -> Result<(), String> {
     let plans = |id: &str| {
-        let row = sessions.entry_meta(id);
-        row.and_then(|m| super::start::limit::named_last(sessions, m))
+        let row = sessions.entries.get(id);
+        row.and_then(|e| super::start::limit::named_last(sessions, &e.meta))
             == Some(crate::api::CanonicalMode::Plan)
     };
-    let codex = (sessions.entry_meta(existing)).is_some_and(|m| m.kind == AgentKind::Codex);
+    let codex = (sessions.entries.get(existing)).is_some_and(|e| e.meta.kind == AgentKind::Codex);
     if codex && plans(from) && !plans(existing) && !source_is_read_only(sessions, all, existing) {
         return Err(
             "caps_escalation_denied: target session has broader permissions than the source".into(),

@@ -348,3 +348,46 @@ fn the_restore_that_is_stopped() {
     };
     let _ = put_back(Path::new(&home), 1, "store-2");
 }
+
+/// The disk of the old Mac is lost: its copy comes from another Mac, and the new home has nothing yet.
+#[test]
+fn a_copy_from_a_file_makes_a_new_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = moved(dir.path()).home;
+    let store = start(&old).unwrap().unwrap();
+    let head = store.copy_when_due().unwrap().unwrap();
+    drop(store);
+    let all = crate::copies(&old.join("nunchiro.db")).unwrap();
+    let file = dir.path().join("from-the-other-mac.gz");
+    fs::copy(&all[0].path, &file).unwrap();
+    let home = dir.path().join("new");
+    fs::create_dir(&home).unwrap();
+    fs::write(home.join("core.lock"), "").unwrap();
+
+    let bytes = fs::read(&file).unwrap();
+    fs::write(&file, &bytes[..bytes.len() - 9]).unwrap();
+    let said = put_back_file(&home, &file, "store-2").unwrap_err();
+    assert!(said.contains("damaged"), "{said}");
+    assert!(start(&home).unwrap().is_none(), "the home still starts");
+    fs::write(&file, &bytes).unwrap();
+
+    fs::write(home.join("ledger.json"), "{}").unwrap();
+    let said = put_back_file(&home, &file, "store-2").unwrap_err();
+    assert!(said.contains("has tasks already (ledger.json)"), "{said}");
+    fs::remove_file(home.join("ledger.json")).unwrap();
+
+    let back = put_back_file(&home, &file, "store-2").unwrap();
+    assert_eq!((back.head, back.kept), (head, None));
+    assert!(back.at > 0);
+    let store = start(&home).unwrap().unwrap();
+    assert_eq!((store.id(), store.read().n), ("store-2", head));
+    assert!(!an_older_app_starts(&home));
+    drop(store);
+
+    // A home that uses its database takes a file too, and keeps the one of before.
+    fs::write(home.join("nunchiro.db"), "damaged").unwrap();
+    let back = put_back_file(&home, &all[0].path, "store-3").unwrap();
+    assert_eq!(back.at, all[0].at);
+    assert_eq!(fs::read_to_string(back.kept.unwrap()).unwrap(), "damaged");
+    assert_eq!(start(&home).unwrap().unwrap().id(), "store-3");
+}

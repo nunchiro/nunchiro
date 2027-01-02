@@ -1221,6 +1221,14 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
             crate::api::MachineReq::RoleSkillsSeen.into(),
         ),
         (
+            "StoreCopyPut",
+            crate::api::MachineReq::StoreCopyPut {
+                source: "m1".into(),
+                step: crate::database::receive::Step::Finish,
+            }
+            .into(),
+        ),
+        (
             "RoomAnswer",
             Request::RoomAnswer {
                 ask: "a1".into(),

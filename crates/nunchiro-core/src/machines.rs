@@ -632,6 +632,7 @@ fn is_forbidden_remote_request(request: &Request, allow_window_answer: bool) -> 
                 MachineReq::Remote { .. }
                     | MachineReq::Forwarded { .. }
                     | MachineReq::MachineStatus { .. }
+                    | MachineReq::StoreCopyPut { .. }
             ) | Request::Session(SessionReq::Hook { .. })
         )
         || (matches!(request, Request::Approval(ApprovalReq::WindowAnswer { .. }))

@@ -137,13 +137,14 @@ fn dispatch_early(home: &Path, args: &[String]) -> Option<Result<(), String>> {
         Some("hands") => Some(hands::run(home, &args[1..])),
         Some("hold") => Some(nunchiro_core::holder::main(home, &args[1..])),
         Some("store") if args.get(1).is_some_and(|a| a == "restore") => {
-            let number = args.get(2).and_then(|n| n.parse().ok());
-            Some(match (number, args.len()) {
-                (Some(number), 3) => {
-                    nunchiro_core::database::restore(home, number).map(|done| println!("{done}"))
+            let done = match args[2..].iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                ["--file", file] => nunchiro_core::database::restore_file(home, Path::new(file)),
+                [number] if let Ok(number) = number.parse() => {
+                    nunchiro_core::database::restore(home, number)
                 }
-                _ => Err("usage: nunchiro store restore <number>".into()),
-            })
+                _ => Err("usage: nunchiro store restore <number> | --file <copy>".into()),
+            };
+            Some(done.map(|done| println!("{done}")))
         }
         Some("store") => Some(
             nunchiro_core::database::move_home(home, args[1..].join(" ").as_str()).map(|counts| {

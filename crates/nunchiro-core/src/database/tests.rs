@@ -157,7 +157,11 @@ fn every_file_of_the_database_holds_rights() {
     let home = home.canonicalize().unwrap();
     let find = |path: &Path| crate::rights_files::find(&home, path);
     fs::create_dir(home.join("nunchiro.db.copies")).unwrap();
+    fs::create_dir_all(home.join("nunchiro.db.from/m1/nunchiro.db.copies")).unwrap();
     for name in [
+        "nunchiro.db.from/m2",
+        "nunchiro.db.from/m1/new",
+        "nunchiro.db.from/m1/nunchiro.db.copies/1-2.db.gz",
         "nunchiro.db",
         "nunchiro.db-shm",
         "nunchiro.db.lock",
@@ -185,4 +189,60 @@ fn every_file_of_the_database_holds_rights() {
         fs::remove_file(path).unwrap();
     }
     assert_eq!(find(&home.join("pages")), None);
+}
+
+/// In order, from a Mac with a real id, and only what was announced. A copy on its way is no copy.
+#[test]
+fn a_copy_of_another_mac_comes_in_pieces() {
+    use receive::{Step, step};
+    let (_dir, home) = home();
+    move_home(&home, "prepare").unwrap();
+    move_home(&home, "finish").unwrap();
+    let store = place::start(&home).unwrap().unwrap();
+    let head = store.copy_when_due().unwrap().unwrap();
+    let copy = nunchiro_store::copies(&home.join("nunchiro.db")).unwrap();
+    let bytes = fs::read(&copy[0].path).unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let kept = other.path().join("nunchiro.db.from/mac-1/nunchiro.db");
+    let ask = |what| step(other.path(), "mac-1".into(), what).map(drop);
+    let begin = |sha256: String| Step::Begin {
+        made: copy[0].at,
+        bytes: bytes.len() as u64,
+        sha256,
+        store: store.id().into(),
+        head,
+    };
+    let piece = |at: usize, to: usize| Step::Piece {
+        at: at as u64,
+        data: crate::images::encode(&bytes[at..to]),
+    };
+    let sha256 = crate::plugins_online::sha256(&bytes);
+    let (half, all) = (bytes.len() / 2, bytes.len());
+
+    for source in ["..", "a/b", "", "unknown"] {
+        assert!(step(other.path(), source.into(), begin(sha256.clone())).is_err());
+    }
+    let own = crate::machines::health::machine_id(other.path());
+    assert!(step(other.path(), own, begin(sha256.clone())).is_err());
+    assert!(ask(piece(0, half)).unwrap_err().contains("begin again"));
+    ask(begin(sha256.clone())).unwrap();
+    ask(piece(0, half)).unwrap();
+    let said = ask(piece(0, half)).unwrap_err();
+    assert!(said.contains(&format!("begins at {half}")), "{said}");
+    assert!(nunchiro_store::copies(&kept).unwrap().is_empty());
+    // The source starts over, here with another file than it says.
+    ask(begin("0".repeat(64))).unwrap();
+    ask(piece(0, all)).unwrap();
+    assert!(
+        ask(Step::Finish)
+            .unwrap_err()
+            .contains("changed on its way")
+    );
+    assert!(ask(Step::Finish).unwrap_err().contains("begin again"));
+    ask(begin(sha256)).unwrap();
+    ask(piece(0, half)).unwrap();
+    ask(piece(half, all)).unwrap();
+    ask(Step::Finish).unwrap();
+    let kept = nunchiro_store::copies(&kept).unwrap();
+    assert_eq!(fs::read(&kept[0].path).unwrap(), bytes);
 }

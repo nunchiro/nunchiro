@@ -46,7 +46,18 @@ fn all_96_migrated_requests() -> Vec<(&'static str, Request)> {
     let start = sample_start();
     let list = Request::Session(SessionReq::List);
     vec![
-        // Machine (23)
+        // Machine (24)
+        (
+            "store_copy_put",
+            MachineReq::StoreCopyPut {
+                source: "m1".into(),
+                step: crate::database::receive::Step::Piece {
+                    at: 0,
+                    data: "AA==".into(),
+                },
+            }
+            .into(),
+        ),
         (
             "remote_service",
             MachineReq::RemoteService { restart: true }.into(),

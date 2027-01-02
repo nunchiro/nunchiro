@@ -279,6 +279,11 @@ core stopped. What was saved after the copy is not in it. The database of before
 never removed. Lines that were still to send are held, because they may have been sent. The copies are on the same disk, so
 they do not help when the disk is lost. They hold the same words as the database, without masking.
 
+### `nunchiro store restore --file <copy>`
+The same from a file, for example a copy that another Mac kept: `nunchiro.db.from/<machine id>/nunchiro.db.copies/` in the home
+of that Mac. It also makes a new home, but refuses a home that holds tasks in its old files. The file is checked before anything changes and stays as it is. The paths of the
+projects are those of the Mac that made the copy. Nothing sends such copies yet.
+
 ### `nunchiro import <file>`
 Writes an export into a fresh home (`NUNCHIRO_HOME` set to a new folder): it refuses a home that already holds any of the
 carried files, any path an export does not carry, and a home a core runs on, and holds the core's lock while the files

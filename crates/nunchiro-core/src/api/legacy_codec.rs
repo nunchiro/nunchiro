@@ -47,6 +47,7 @@ pub const ALL_OPS: &[&str] = &[
     "place_start",
     "folder_probe",
     "forwarded",
+    "store_copy_put",
     "chat_page",
     "handoff_preview",
     "handoff_send",

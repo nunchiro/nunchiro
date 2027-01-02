@@ -44,6 +44,36 @@ pub(crate) fn with_named_placed(reply: Response, machine: String) -> Response {
     )
 }
 
+/// What another Mac of the user asks of this one itself, off the registry lock. The rest goes on.
+pub(super) fn for_this_mac(
+    sessions: &Registry,
+    home: &Path,
+    owner: bool,
+    peer: &std::io::Result<crate::peer::Peer>,
+    request: Request,
+    stopping: &AtomicBool,
+) -> std::ops::ControlFlow<Response, Request> {
+    use std::ops::ControlFlow::{Break, Continue};
+    let Request::Machine(request) = request else {
+        return Continue(request);
+    };
+    match request {
+        MachineReq::MachineSettings { machine, inner } => {
+            let roles = || roles_for_relay(peer, home, sessions);
+            settings::at_socket(sessions, home, owner, roles, machine, *inner, stopping)
+        }
+        MachineReq::StoreCopyPut { source, step } => {
+            let relay = || peer.as_ref().is_ok_and(|p| crate::peer::is_relay(p, home));
+            Break(if owner && relay() {
+                crate::database::receive::step(home, source, step)
+            } else {
+                Err("operation not granted".into())
+            })
+        }
+        request => Continue(request.into()),
+    }
+}
+
 /// What the roles of this Mac carry, for the window of the user's other Mac: that window comes over the relay only.
 pub(super) fn roles_for_relay(
     peer: &std::io::Result<crate::peer::Peer>,

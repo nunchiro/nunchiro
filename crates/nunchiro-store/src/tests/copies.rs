@@ -1,6 +1,7 @@
 //! Copies, which of them stay, and the way back from one.
 use super::*;
 use crate::copies::{due, too_many};
+use crate::home::arriving;
 use rusqlite::types::Value;
 use std::{collections::BTreeMap, io::Write, os::unix::fs::PermissionsExt};
 
@@ -416,4 +417,137 @@ fn an_error_of_this_mac_during_the_check_offers_no_older_copy() {
         assert_eq!(newest_good(&path).unwrap().unwrap().number, 1);
     }
     assert_eq!(newest_good(&path).unwrap().unwrap().number, 2);
+}
+
+/// A packed copy as another Mac sends it, and what that Mac says of it.
+fn sent(dir: &Path, at: i64) -> (Vec<u8>, Told) {
+    let (store, path) = full(dir);
+    store.copy_at(at).unwrap();
+    let bytes = fs::read(&copies(&path).unwrap()[0].path).unwrap();
+    let told = Told {
+        at,
+        bytes: bytes.len() as u64,
+        store: store.id().into(),
+        head: HEAD,
+    };
+    (bytes, told)
+}
+fn take(home: &Path, source: &str, bytes: &[u8], told: &Told) -> Result<(), String> {
+    let mut coming = arriving(home, source, told.clone())?;
+    for piece in bytes.chunks(1000) {
+        coming.add(piece)?;
+    }
+    coming.finish()
+}
+fn of_mac(home: &Path, source: &str) -> PathBuf {
+    home.join("nunchiro.db.from")
+        .join(source)
+        .join("nunchiro.db")
+}
+
+#[test]
+fn a_copy_of_another_mac_is_kept_as_an_own_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bytes, told) = sent(dir.path(), T);
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    take(home, "m1", &bytes, &told).unwrap();
+    // Its answer was lost, so it comes again.
+    take(home, "m1", &bytes, &told).unwrap();
+    let db = of_mac(home, "m1");
+    let all = copies(&db).unwrap();
+    assert_eq!((all.len(), all[0].number, all[0].at), (1, 1, T));
+    assert_eq!(fs::read(&all[0].path).unwrap(), bytes);
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&all[0].path), 0o600);
+    for folder in all[0].path.ancestors().skip(1).take(3) {
+        assert_eq!(mode(folder), 0o700, "{folder:?}");
+    }
+    for day in 1..40 {
+        let told = Told {
+            at: T + day * DAY,
+            ..told.clone()
+        };
+        take(home, "m1", &bytes, &told).unwrap();
+    }
+    assert_eq!(newest_good(&db).unwrap().unwrap().number, 40);
+    assert_eq!(copies(&db).unwrap().len(), 30);
+    assert!(!of_mac(home, "m2").exists());
+}
+
+/// Nothing of it stays, and what was there stays.
+#[test]
+fn a_copy_that_is_not_the_announced_one_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bytes, told) = sent(dir.path(), T);
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    take(home, "m1", &bytes, &told).unwrap();
+    let before = names(&of_mac(home, "m1").with_extension("db.copies"));
+    let refused = |bytes: &[u8], told: Told, why: &str| {
+        let said = take(home, "m1", bytes, &told).unwrap_err();
+        assert!(said.contains(why), "{said}");
+        let after = names(&of_mac(home, "m1").with_extension("db.copies"));
+        assert_eq!(after, before, "{why}");
+    };
+    let later = Told {
+        at: T + DAY,
+        ..told
+    };
+    let (long, short) = ([&bytes[..], &[0]].concat(), &bytes[..bytes.len() - 1]);
+    refused(&long, later.clone(), "longer than announced");
+    refused(short, later.clone(), "not complete");
+    let mut bad = bytes.clone();
+    bad[200] ^= 1;
+    refused(&bad, later.clone(), "damaged");
+    let head = HEAD + 1;
+    refused(
+        &bytes,
+        Told {
+            head,
+            ..later.clone()
+        },
+        "not the one",
+    );
+    let store = "other".to_string();
+    refused(
+        &bytes,
+        Told {
+            store,
+            ..later.clone()
+        },
+        "not the one",
+    );
+    CHECK.set(Some(
+        "the task database has version 2, this build reads 1".into(),
+    ));
+    refused(&bytes, later.clone(), "has version 2");
+    for left in [5 << 30, (5 << 30) + later.bytes] {
+        LEFT.set(Some(left));
+        refused(&bytes, later.clone(), "not enough space");
+    }
+    LEFT.set(None);
+}
+
+#[test]
+fn no_fifth_mac_and_no_link_is_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bytes, told) = sent(dir.path(), T);
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    for source in ["m1", "m2", "m3", "m4"] {
+        take(home, source, &bytes, &told).unwrap();
+    }
+    let said = take(home, "m5", &bytes, &told).unwrap_err();
+    assert!(said.contains("4 other Macs"), "{said}");
+    take(home, "m4", &bytes, &told).unwrap();
+    let (from, away) = (home.join("nunchiro.db.from"), dir.path().join("away"));
+    fs::remove_dir_all(from.join("m4")).unwrap();
+    fs::create_dir(&away).unwrap();
+    std::os::unix::fs::symlink(&away, from.join("m4")).unwrap();
+    assert!(take(home, "m4", &bytes, &told).is_err());
+    fs::remove_dir_all(&from).unwrap();
+    std::os::unix::fs::symlink(&away, &from).unwrap();
+    assert!(take(home, "m1", &bytes, &told).is_err());
+    assert_eq!(fs::read_dir(&away).unwrap().count(), 0);
 }

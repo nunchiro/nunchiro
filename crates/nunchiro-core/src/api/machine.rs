@@ -42,6 +42,7 @@ pub const MACHINE_ALL_OPS: &[&str] = &[
     "place_start",
     "folder_probe",
     "forwarded",
+    "store_copy_put",
 ];
 
 /// Request sub-enum for machines, remote forwarding envelopes, health/links, policy, and placement.
@@ -184,6 +185,12 @@ pub enum MachineReq {
     Forwarded {
         caller: crate::machines::Caller,
         request: Box<Request>,
+    },
+    /// The daily copy of the task database of another Mac, whose machine id is `source`. Made by that Mac's core only and
+    /// taken only from its relay; no envelope carries it.
+    StoreCopyPut {
+        source: String,
+        step: crate::database::receive::Step,
     },
 }
 
@@ -358,6 +365,7 @@ impl MachineReq {
             Self::PlaceStart { .. } => "place_start",
             Self::FolderProbe { .. } => "folder_probe",
             Self::Forwarded { .. } => "forwarded",
+            Self::StoreCopyPut { .. } => "store_copy_put",
         }
     }
 
@@ -388,13 +396,14 @@ impl MachineReq {
             Self::PlaceStart { .. } => "PlaceStart",
             Self::FolderProbe { .. } => "FolderProbe",
             Self::Forwarded { .. } => "Forwarded",
+            Self::StoreCopyPut { .. } => "StoreCopyPut",
         }
     }
 
     /// Co-located exhaustive static access policy (ADR 0002).
     pub fn access(&self) -> AccessRow {
         match self {
-            Self::RemoteService { .. } => RELAY_SERVICE,
+            Self::RemoteService { .. } | Self::StoreCopyPut { .. } => RELAY_SERVICE,
             Self::Remote { .. } => ENV_REMOTE,
             Self::AddMachine { .. } | Self::MachineSet { .. } | Self::MachineMetaSet { .. } => {
                 OWNER_LOCAL_LOCKED
@@ -458,6 +467,10 @@ fn de_machine_envelopes<E: de::Error>(
             machine: take_opt(fields, "machine")?,
             needs: take_default(fields, "needs")?,
             start: take_request(fields, "start", depth + 1)?,
+        },
+        "store_copy_put" => MachineReq::StoreCopyPut {
+            source: take_typed(fields, "source")?,
+            step: take_typed(fields, "step")?,
         },
         "forwarded" => MachineReq::Forwarded {
             caller: take_typed(fields, "caller")?,

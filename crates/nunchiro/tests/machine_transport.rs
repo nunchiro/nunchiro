@@ -3638,3 +3638,41 @@ mod ssh_login {
         );
     }
 }
+
+/// The daily copy of the task database goes from core to core: only the relay of the other Mac brings it. The owner's own
+/// commands and an agent that may use the other Mac cannot send one.
+#[test]
+fn a_copy_of_the_task_database_comes_only_over_the_relay() {
+    use std::io::Write;
+    let p = Pair::remote_env(&[("NUNCHIRO_TEST_ALLOW_FAKE_SSH_RELAY", "1")]);
+    let put = |step: Value| json!({"op":"store_copy_put","source":"mac-1","step":step});
+    let begin = put(json!({"do":"begin","made":1,"bytes":3,"sha256":"0","store":"s","head":1}));
+    let agent = p.coordinator();
+    for token in [None, Some(&*agent)] {
+        assert!(p.call(token, begin.clone()).is_err());
+        assert!(p.local.call(token, begin.clone()).is_err());
+    }
+    let from = p.remote.home.join("nunchiro.db.from");
+    assert!(!from.exists());
+    let relay = |request: Value| -> Value {
+        let mut relay = Command::new(env!("CARGO_BIN_EXE_nunchiro"))
+            .args(["machine", "relay"])
+            .env("NUNCHIRO_HOME", &p.remote.home)
+            .env_remove("NUNCHIRO_TOKEN")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let line = json!({"protocol":PROTOCOL,"request":request});
+        writeln!(relay.stdin.take().unwrap(), "{line}").unwrap();
+        serde_json::from_slice(&relay.wait_with_output().unwrap().stdout).unwrap()
+    };
+    assert_eq!(relay(begin)["Ok"]["type"], "ack");
+    // The largest piece fits into one request.
+    let data = "A".repeat(256 * 1024 / 3 * 4);
+    let piece = relay(put(json!({"do":"piece","at":0,"data":data})));
+    assert_eq!(piece["Err"], "the copy is longer than announced");
+    let end = relay(put(json!({"do":"finish"})));
+    assert_eq!(end["Err"], "no copy is on its way: begin again");
+    assert!(from.join("mac-1").is_dir());
+}

@@ -1,7 +1,8 @@
 //! Which data of a home count, the old files or the database, and the move from one to the other. The caller holds the lock
 //! of the home (`lock_path`) during every call, so nothing else writes there.
 use crate::{
-    Counts, OldFiles, PutBack, Store, StoreCopy, copies, import::plain, newest_good, schema,
+    Arriving, Counts, OldFiles, PutBack, Store, StoreCopy, Told, copies, form, import::plain,
+    newest_good, schema,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -20,6 +21,9 @@ const STATE: &str = "store.state";
 /// Stands while a move is not finished. Only then may a start throw a database away: a lost state file alone must not
 /// cost the work of weeks.
 const MOVING: &str = "store.moving";
+/// The copies of other Macs, in a folder for each. Its name begins as the database does, so the same rules protect it.
+const FROM: &str = "nunchiro.db.from";
+const SOURCES: usize = 4;
 const LOCK: &str = "core.lock";
 const NEW_LOCK: &str = "core.v2.lock";
 const RECORD: &str = "core.start.json";
@@ -129,6 +133,48 @@ pub fn put_back(home: &Path, number: u64, id: &str) -> Result<PutBack, String> {
     let back = copies::put_back(&home.join(DATABASE), number, id)?;
     step("back");
     restored(home, id, back.head).map(|()| back)
+}
+/// As `put_back`, from a file, for example a copy that another Mac kept. Also in a home that has no tasks yet.
+pub fn put_back_file(home: &Path, file: &Path, id: &str) -> Result<PutBack, String> {
+    let used = uses_database(home)?;
+    if !used {
+        for name in [
+            "ledger.json",
+            "board.json",
+            form::ARCHIVE,
+            "roads",
+            "packages",
+            MOVING,
+            DATABASE,
+        ] {
+            if there(&home.join(name)).map_err(|e| said("the home cannot be read", &e))? {
+                return Err(format!(
+                    "this home has tasks already ({name}): use an empty home"
+                ));
+            }
+        }
+    }
+    // Only for a good file: a home that keeps older apps out and has no database does not start.
+    let ready = || match used {
+        true => Ok(()),
+        false => bar(home).map_err(|e| said("older apps cannot be kept out", &e)),
+    };
+    let back = copies::put_back_file(&home.join(DATABASE), file, id, ready)?;
+    restored(home, id, back.head).map(|()| back)
+}
+/// The place for a copy of another Mac. `source` is one plain name: the caller checked it. This home may use its files.
+pub fn arriving(home: &Path, source: &str, told: Told) -> Result<Arriving, String> {
+    let from = home.join(FROM);
+    copies::own_folder(&from)?;
+    let folder = from.join(source);
+    let io = |e| said("the copies of other Macs cannot be listed", &e);
+    if !there(&folder).map_err(io)? && fs::read_dir(&from).map_err(io)?.count() >= SOURCES {
+        return Err(format!(
+            "the copies of {SOURCES} other Macs are kept here already: remove the folder of one in {FROM}"
+        ));
+    }
+    copies::own_folder(&folder)?;
+    Arriving::begin(&folder.join(DATABASE), told)
 }
 /// A state file that is lost or unreadable is no reason against a copy; one of a newer app is.
 fn uses_database(home: &Path) -> Result<bool, String> {

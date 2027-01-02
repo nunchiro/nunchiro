@@ -25,6 +25,8 @@ const MOVING: &str = "moving";
 const NEWEST: usize = 24;
 /// Besides the newest: the last copy of each of so many days that have one.
 const DAYS: usize = 30;
+/// A copy of another Mac never takes the last of this disk.
+const LEAVE: u64 = 5 << 30;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoreCopy {
@@ -114,17 +116,45 @@ pub fn copies(db: &Path) -> Result<Vec<StoreCopy>, String> {
         if !entry.file_type().map_err(&io)?.is_file() {
             continue;
         }
-        let path = entry.path();
-        let name = path.file_name().and_then(|n| n.to_str());
-        let parts = name.and_then(|n| n.strip_suffix(".db.gz")?.split_once('-'));
-        if let Some((number, at)) = parts
-            && let (Ok(number), Ok(at)) = (number.parse(), at.parse())
-        {
-            all.push(StoreCopy { number, at, path });
-        }
+        all.extend(named(entry.path()));
     }
     all.sort_by_key(|c| std::cmp::Reverse(c.number));
     Ok(all)
+}
+fn named(path: PathBuf) -> Option<StoreCopy> {
+    let name = path.file_name()?.to_str()?.strip_suffix(".db.gz")?;
+    let (number, at) = name.split_once('-')?;
+    let (number, at) = (number.parse().ok()?, at.parse().ok()?);
+    Some(StoreCopy { number, at, path })
+}
+/// Makes a private folder, or takes the one that stands. A link in its place would lead the copies away.
+pub(crate) fn own_folder(path: &Path) -> Result<(), String> {
+    let made = fs::DirBuilder::new().mode(0o700).create(path);
+    if fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+        return Ok(());
+    }
+    let why = made
+        .err()
+        .map_or(io::ErrorKind::NotADirectory, |e| e.kind());
+    Err(format!("the folder of the copies cannot be made: {why}"))
+}
+/// Gives a checked copy its name beside the others, and removes those that are too many.
+fn keep(db: &Path, packed: &Path, at: i64) -> Result<(), String> {
+    let mut all = copies(db)?;
+    // One that is sent again, because its answer was lost, takes its own place.
+    let number = match all.first() {
+        Some(last) if last.at == at => all.remove(0).number,
+        last => last.map_or(1, |c| c.number + 1),
+    };
+    let path = folder(db).join(format!("{number:08}-{at}.db.gz"));
+    let stands = fs::rename(packed, &path).and_then(|()| sync_folder(&path));
+    stands.map_err(said("the copy did not get its name"))?;
+    all.insert(0, StoreCopy { number, at, path });
+    for old in too_many(&all) {
+        // One that stays is tried again after the next copy.
+        let _ = fs::remove_file(&old.path);
+    }
+    Ok(())
 }
 
 /// `all` has the newest first. A last copy from the future means that the clock went back.
@@ -149,6 +179,8 @@ struct Work {
     folder: PathBuf,
     db: PathBuf,
     packed: PathBuf,
+    /// What must stay free on the disk after the unpacking.
+    leave: u64,
 }
 impl Work {
     fn at(folder: &Path) -> Self {
@@ -156,6 +188,7 @@ impl Work {
             folder: folder.into(),
             db: folder.join("work.db"),
             packed: folder.join("work.gz"),
+            leave: 0,
         };
         work.clean();
         work
@@ -183,17 +216,20 @@ impl Work {
             | io::ErrorKind::UnexpectedEof => Bad::Damaged,
             _ => stop("the copy cannot be read")(e),
         })?;
-        room(&self.folder, "for the copy", size + (1 << 20)).map_err(Bad::Stop)?;
+        let need = size + (1 << 20) + self.leave;
+        room(&self.folder, "for the copy", need).map_err(Bad::Stop)?;
         let mut new = new_file(&self.db).map_err(stop("the copy cannot be unpacked"))?;
         let done = io::copy(&mut GzDecoder::new(open()?), &mut new);
         done.map_err(stop("the copy cannot be unpacked"))?;
         let found = check_copy(&self.db);
         #[cfg(test)]
         let found = crate::tests::copies::CHECK.take().map_or(found, Err);
-        found.map_err(|e| match schema::of_this_mac(&e) {
-            true => Bad::Stop(e),
-            false => Bad::Damaged,
-        })
+        found.map_err(
+            |e| match schema::of_this_mac(&e) || schema::is_other_version(&e) {
+                true => Bad::Stop(e),
+                false => Bad::Damaged,
+            },
+        )
     }
 }
 /// Only a damaged copy may be passed over for an older one.
@@ -223,18 +259,11 @@ impl Store {
     }
     pub(crate) fn copy_at(&self, now: i64) -> Result<Option<i64>, String> {
         let _one = self.copying.lock().unwrap_or_else(|e| e.into_inner());
-        let mut all = copies(&self.path)?;
-        if !due(&all, now) {
+        if !due(&copies(&self.path)?, now) {
             return Ok(None);
         }
         let folder = folder(&self.path);
-        let made = fs::DirBuilder::new().mode(0o700).create(&folder);
-        if !fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir()) {
-            let why = made
-                .err()
-                .map_or(io::ErrorKind::NotADirectory, |e| e.kind());
-            return Err(format!("the folder of the copies cannot be made: {why}"));
-        }
+        own_folder(&folder)?;
         let work = Work::at(&folder);
         let size = ["", "-wal"].map(|end| fs::metadata(schema::beside(&self.path, end)));
         let size: u64 = size.into_iter().flatten().map(|m| m.len()).sum();
@@ -244,16 +273,7 @@ impl Store {
         if work.unpack(&work.packed)? != (self.id().into(), head) {
             return Err("the packed copy is not the database".into());
         }
-        let number = all.first().map_or(1, |c| c.number + 1);
-        let path = folder.join(format!("{number:08}-{now}.db.gz"));
-        let stands = fs::rename(&work.packed, &path).and_then(|()| sync_folder(&path));
-        stands.map_err(said("the copy did not get its name"))?;
-        let at = now;
-        all.insert(0, StoreCopy { number, at, path });
-        for old in too_many(&all) {
-            // One that stays is tried again after the next copy.
-            let _ = fs::remove_file(&old.path);
-        }
+        keep(&self.path, &work.packed, now)?;
         Ok(Some(head))
     }
 }
@@ -297,19 +317,46 @@ pub fn put_back(db: &Path, number: u64, id: &str) -> Result<PutBack, String> {
     replaceable(&db)?;
     let copy = copies(&db)?.into_iter().find(|c| c.number == number);
     let copy = copy.ok_or("this copy is not there any more")?;
-    let work = Work::at(&folder(&db));
-    work.unpack(&copy.path)?;
+    place(&db, &copy.path, copy.at, id, || Ok(()))
+}
+/// As `put_back`, from a file that stands anywhere. `ready` runs when the file is found good, before anything is moved.
+pub(crate) fn put_back_file(
+    db: &Path,
+    file: &Path,
+    id: &str,
+    ready: impl FnOnce() -> Result<(), String>,
+) -> Result<PutBack, String> {
+    let db = schema::real(db)?;
+    let _owner = schema::own(&db)?;
+    replaceable(&db)?;
+    let made = || {
+        let made = fs::metadata(file).and_then(|m| m.modified()).ok()?;
+        Some(made.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64)
+    };
+    let at = named(file.into()).map(|c| c.at).or_else(made);
+    own_folder(&folder(&db))?;
+    place(&db, file, at.unwrap_or(0), id, ready)
+}
+fn place(
+    db: &Path,
+    from: &Path,
+    at: i64,
+    id: &str,
+    ready: impl FnOnce() -> Result<(), String>,
+) -> Result<PutBack, String> {
+    let work = Work::at(&folder(db));
+    work.unpack(from)?;
     let head = schema::renew(&work.db, id)?;
+    ready()?;
     let moved = || {
-        let kept = aside(&db)?;
-        fs::rename(&work.db, &db)?;
-        sync_folder(&db)?;
+        let kept = aside(db)?;
+        fs::rename(&work.db, db)?;
+        sync_folder(db)?;
         // One that stays is no fault: it counts only while there is no database.
-        let _ = fs::remove_file(folder(&db).join(MOVING));
+        let _ = fs::remove_file(folder(db).join(MOVING));
         Ok(kept)
     };
     let kept = moved().map_err(said("the restored database did not get its name"))?;
-    let at = copy.at;
     Ok(PutBack { at, head, kept })
 }
 /// The file goes first: a stop in the middle leaves no database, and never a new one beside an old log, which SQLite would
@@ -355,4 +402,71 @@ fn aside(db: &Path) -> io::Result<Option<PathBuf>> {
     }
     sync_folder(db)?;
     Ok(any(&to)?.then_some(to))
+}
+
+/// What another Mac says of its copy before it sends it.
+#[derive(Clone, Debug)]
+pub struct Told {
+    /// When the copy was made, in unix milliseconds.
+    pub at: i64,
+    /// The size of the packed file.
+    pub bytes: u64,
+    pub store: String,
+    pub head: i64,
+}
+/// A copy that is on its way from another Mac. It gets its name only when it is whole and good; dropped before that, it is gone.
+pub struct Arriving {
+    db: PathBuf,
+    told: Told,
+    left: u64,
+    file: File,
+    packed: PathBuf,
+}
+impl Arriving {
+    /// `db` only gives the name of the folder: no database stands there.
+    pub(crate) fn begin(db: &Path, told: Told) -> Result<Self, String> {
+        let db = schema::real(db)?;
+        let folder = folder(&db);
+        own_folder(&folder)?;
+        let need = told.bytes.saturating_add(LEAVE);
+        room(&folder, "for a copy of another Mac", need)?;
+        let packed = folder.join("arriving.gz");
+        let _ = fs::remove_file(&packed);
+        let file = new_file(&packed).map_err(said("the copy cannot be written"))?;
+        let left = told.bytes;
+        Ok(Self {
+            db,
+            told,
+            left,
+            file,
+            packed,
+        })
+    }
+    pub fn add(&mut self, piece: &[u8]) -> Result<(), String> {
+        let left = self.left.checked_sub(piece.len() as u64);
+        self.left = left.ok_or("the copy is longer than announced")?;
+        self.file
+            .write_all(piece)
+            .map_err(said("the copy cannot be written"))
+    }
+    /// The same check as at a start. Ok: the copy is on the disk under its name.
+    pub fn finish(self) -> Result<(), String> {
+        if self.left > 0 {
+            return Err("the copy is not complete".into());
+        }
+        self.file
+            .sync_all()
+            .map_err(said("the copy cannot be written"))?;
+        let mut work = Work::at(&folder(&self.db));
+        work.leave = LEAVE;
+        if work.unpack(&self.packed)? != (self.told.store.clone(), self.told.head) {
+            return Err("the copy is not the one that was announced".into());
+        }
+        keep(&self.db, &self.packed, self.told.at)
+    }
+}
+impl Drop for Arriving {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.packed);
+    }
 }

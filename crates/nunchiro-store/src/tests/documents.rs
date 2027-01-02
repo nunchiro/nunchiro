@@ -19,10 +19,7 @@ fn only_what_differs_in_a_document_becomes_a_change() {
         document(&first, "ledger.json"),
         document(&first, "board.json"),
     );
-    // Lines to send come by their time; all else stands as it stood in the file.
-    let mut file = super::import::ledger();
-    file["owed"].as_array_mut().unwrap().reverse();
-    assert_eq!(ledger, file);
+    assert_eq!(ledger, super::import::ledger());
     assert_eq!(board["manual"], super::import::board()["manual"]);
     let same = store.save(&cause(), |t| {
         t.set_document("ledger.json", &ledger)?;
@@ -55,12 +52,34 @@ fn only_what_differs_in_a_document_becomes_a_change() {
     assert_eq!(last.get("task", "t3"), first.get("task", "t3"));
     assert_eq!(
         (last.package("t2"), last.plan("/w/gone", false)),
-        (None, None)
+        (Ok(None), Ok(None))
     );
-    assert_eq!(&*last.plan("/w/plan", false).unwrap(), PLAN);
+    assert_eq!(&*last.plan("/w/plan", false).unwrap().unwrap(), PLAN);
     assert_eq!(last.lines("task-archive.jsonl").len(), 5);
     drop(store);
     assert_eq!(Store::open(&path).unwrap().read(), last);
+}
+
+#[test]
+fn a_damaged_file_is_no_empty_one_and_waiting_lines_keep_their_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = moved_in(dir.path());
+    assert!(store.read().package("t1").is_err() && store.read().package("t7") == Ok(None));
+    let mut ledger = document(&store.read(), "ledger.json");
+    let owed = ledger["owed"].as_array_mut().unwrap();
+    owed.remove(0);
+    owed.push(json!({"id": "a", "to": "s1", "line": "later", "at": 1}));
+    let text = Some("{}".to_string());
+    let saved = store.save(&cause(), |t| {
+        t.set_document("ledger.json", &ledger)?;
+        t.set_package("t1", text)
+    });
+    saved.unwrap();
+    assert_eq!(
+        document(&store.read(), "ledger.json")["owed"],
+        ledger["owed"]
+    );
+    assert_eq!(store.read().package("t1").unwrap().as_deref(), Some("{}"));
 }
 
 #[test]
@@ -113,7 +132,8 @@ fn a_moved_project_takes_its_records_along_without_a_change_of_them() {
         .replace("/w/app\"", "/n/app\"");
     assert_eq!(new, serde_json::from_str::<Value>(&wanted).unwrap());
     assert!(
-        store.read().plan("/n/app", true).is_some() && store.read().plan("/w/app", true).is_none()
+        store.read().plan("/n/app", true).unwrap().is_some()
+            && store.read().plan("/w/app", true).unwrap().is_none()
     );
     let last = store.read();
     drop(store);

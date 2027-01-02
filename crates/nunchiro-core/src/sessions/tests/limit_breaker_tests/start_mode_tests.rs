@@ -1813,10 +1813,11 @@ fn the_rule_only_lowers() {
         (words.permission, cap, words.ran_mode)
     };
     let height = |words: &[String]| match named(words) {
-        "manual" | "plan" => Some(0),
-        "acceptEdits" => Some(1),
-        "auto" => Some(2),
-        "bypassPermissions" => Some(3),
+        "plan" => Some(0),
+        "manual" => Some(1),
+        "acceptEdits" => Some(2),
+        "auto" => Some(3),
+        "bypassPermissions" => Some(4),
         _ => None,
     };
     let mut lowered = 0;

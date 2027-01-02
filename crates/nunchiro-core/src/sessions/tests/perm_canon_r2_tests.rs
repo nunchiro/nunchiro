@@ -1264,6 +1264,54 @@ fn a_pick_wins_over_the_mode_of_the_saved_command() {
     }
 }
 
+/// A word of the saved command continues the last conversation of the folder, and nobody names its id. It was in Plan.
+#[test]
+fn a_saved_word_that_continues_a_chat_in_plan_keeps_plan() {
+    for (kind, words) in [
+        (AgentKind::Claude, vec!["--continue"]),
+        (AgentKind::Codex, vec!["resume", "--last"]),
+    ] {
+        let home = r2_home("saved-plan");
+        let _env = IsolatedHome::new(&home.join("user"));
+        saves_command(&home, kind, &words);
+        let project = home.join("proj");
+        fs::create_dir_all(&project).unwrap();
+        let project = project.canonicalize().unwrap();
+        let mut core = Sessions::open(&home).unwrap();
+        set_allow_full(&mut core, true);
+        core.set_agent_permission(kind, PermissionChoice::FullAccess, None)
+            .unwrap();
+        let mut row = crate::sessions::tests_seed_meta("old", kind, &project, false, false, None);
+        row.ran_mode = Some("plan".into());
+        row.state = crate::api::SessionState::Exited;
+        core.insert_test_entry(row);
+        let auto = crate::api::CanonicalMode::Auto;
+        let start = |permission_mode| {
+            let start = StartSession {
+                permission_mode,
+                ..StartSession::empty(kind, project.clone())
+            };
+            core.launch(start).owner_start()
+        };
+        for (way, launch) in [
+            ("pick", start(Some(picked(auto)))),
+            ("kept", start(Some(auto.into()))),
+            (
+                "Lead",
+                start(None).starts_lead(&core, None, Default::default()),
+            ),
+        ] {
+            let launch = launch.prepare().unwrap();
+            let now = launch.settled(&core, &launch.start.args).0;
+            assert_eq!(now.ran_mode.as_deref(), Some("plan"), "{kind:?}, {way}");
+            let all = [now.permission, now.approved_args].concat();
+            assert!(words.iter().all(|w| all.iter().any(|a| a == w)), "{all:?}");
+            assert!(!all.iter().any(|w| w == "workspace-write"), "{all:?}");
+        }
+        let _ = fs::remove_dir_all(&home);
+    }
+}
+
 /// Words in the saved command can continue an earlier conversation: the setting stays the limit, also for a Lead.
 #[test]
 fn saved_words_that_continue_a_conversation_stay_under_the_setting() {

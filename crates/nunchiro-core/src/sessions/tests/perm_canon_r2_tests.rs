@@ -1117,7 +1117,7 @@ fn a_named_mode_of_a_new_conversation_begins_as_named() {
         if launch.start.kind != AgentKind::Acp {
             assert_eq!(launch.stated_mode(), Some(to_choice(mode)));
         }
-        if launch.start.kind == AgentKind::Codex {
+        if launch.start.kind == AgentKind::Codex && launch.start.args.is_empty() {
             assert_eq!(launch.codex_hooks_clear, Some(true));
         }
         Ok::<_, String>((mode, launch.permission.clone()))

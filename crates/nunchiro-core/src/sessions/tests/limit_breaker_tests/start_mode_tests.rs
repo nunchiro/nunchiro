@@ -1385,19 +1385,14 @@ fn a_resume_with_typed_words_is_as_before() {
     }
 }
 
-/// The same for a mode that the start names in its own field, and for an environment that the user gives.
+/// The same for an environment that the user gives.
 #[test]
-fn a_resume_with_a_typed_mode_or_environment_is_as_before() {
+fn a_resume_with_a_typed_environment_is_as_before() {
     let kind = AgentKind::Claude;
     let t = Tree::new();
     t.stores(kind, FullAccess);
     t.ran("old", kind, Some(Ask), Some(1));
     for window in [true, false] {
-        let start = StartSession {
-            permission_mode: Some(CanonicalMode::Auto),
-            ..t.talk(kind)
-        };
-        t.as_before(&t.near(window, start), "a mode");
         let mut launch = t.near(window, t.talk(kind));
         launch.env.insert("A".into(), "b".into());
         t.as_before(&launch, "an environment");

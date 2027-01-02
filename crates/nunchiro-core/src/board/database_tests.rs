@@ -28,7 +28,7 @@ fn a_card_and_its_task_are_one_save() {
     for half in ["prepare", "finish"] {
         database::move_home(&home, half).unwrap();
     }
-    database::start(&home).unwrap();
+    let _running = database::start(&home).unwrap();
     let store = database::of(&home).unwrap().unwrap();
     let card = || persistence::Disk::load(&home).unwrap().manual[0].clone();
     let id = card().id;
@@ -67,8 +67,6 @@ fn a_card_and_its_task_are_one_save() {
     assert!(task().is_none() && persistence::Disk::load(&home).unwrap().manual.is_empty());
     assert_eq!(store.read().saves, saves + 1, "one save for both");
     assert_eq!(files.each_ref().map(|f| fs::read(f).ok()), old);
-    drop(store);
-    database::stop(&home);
 }
 
 /// The process ends here, as by a power cut, at its save number STORE_SAVE.
@@ -161,6 +159,10 @@ fn a_stop_leaves_each_change_whole_or_not_there() {
         let dir = tempfile::tempdir().unwrap();
         let home = fs::canonicalize(dir.path()).unwrap();
         title(&home, 0);
+        // A plan file says only the hash of its project: the move knows the project by its task.
+        Ledger::open(&home)
+            .make(&home, None, "Base", &[], false, 1)
+            .unwrap();
         road(&home, &["stage", "add", "Next"]);
         for half in ["prepare", "finish"] {
             database::move_home(&home, half).unwrap();
@@ -192,7 +194,7 @@ fn a_stop_leaves_each_change_whole_or_not_there() {
         let end = child.wait().unwrap();
         let signal = std::os::unix::process::ExitStatusExt::signal(&end);
         assert_eq!(signal, Some(libc::SIGKILL), "{at} {save}: {end:?}");
-        database::start(&home).unwrap();
+        let _running = database::start(&home).unwrap();
         let found = now(&home);
         let done = (answered..=answered + 1).find(|n| after(*n) == found);
         let done = done.unwrap_or_else(|| panic!("{at} {save}: {answered} answered, {found:?}"));
@@ -202,7 +204,6 @@ fn a_stop_leaves_each_change_whole_or_not_there() {
         }
         change(&home, done + 1);
         assert_eq!(now(&home), after(done + 1), "{at} {save}: the next change");
-        database::stop(&home);
     }
 }
 #[test]
@@ -211,7 +212,7 @@ fn the_process_that_is_stopped() {
     let Some(home) = std::env::var_os("STORE_DIR").map(std::path::PathBuf::from) else {
         return;
     };
-    database::start(&home).unwrap();
+    let _running = database::start(&home).unwrap();
     for n in 1..240 {
         change(&home, n);
         println!("answered {n}");

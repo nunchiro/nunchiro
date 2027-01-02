@@ -4,11 +4,12 @@ use crate::database;
 use serde_json::json;
 use std::fs;
 
-pub(super) fn moved_in(home: &Path) -> std::sync::Arc<nunchiro_store::Store> {
-    database::move_home(home, "prepare").unwrap();
-    database::move_home(home, "finish").unwrap();
-    database::start(home).unwrap();
-    database::of(home).unwrap().unwrap()
+pub(super) fn moved_in(home: &Path) -> (std::sync::Arc<nunchiro_store::Store>, database::Running) {
+    for half in ["prepare", "finish"] {
+        database::move_home(home, half).unwrap();
+    }
+    let running = database::start(home).unwrap();
+    (database::of(home).unwrap().unwrap(), running)
 }
 
 /// The plan names a task that was made for its idea: with one of them alone the card points nowhere.
@@ -17,6 +18,9 @@ fn an_idea_becomes_a_task_in_one_save_and_a_moved_project_keeps_both() {
     let dir = tempfile::tempdir().unwrap();
     let home = fs::canonicalize(dir.path()).unwrap();
     let road = |words: &[&str]| road::operate_in_test(&home, &home, words);
+    let ledger = Ledger::open(&home);
+    // A plan file says only the hash of its project: the move knows the project by its task.
+    ledger.make(&home, None, "Old", &[], false, 1).unwrap();
     road(&["stage", "add", "From the file"]);
     let files = || {
         let all = fs::read_dir(home.join("roads")).unwrap();
@@ -24,7 +28,7 @@ fn an_idea_becomes_a_task_in_one_save_and_a_moved_project_keeps_both() {
         all.collect::<std::collections::BTreeSet<_>>()
     };
     let old = files();
-    let store = moved_in(&home);
+    let (store, _running) = moved_in(&home);
     let plan = |place: &Path, previous| {
         let text = store.read().plan(place.to_str().unwrap(), previous);
         text.unwrap().map(|text| text.to_string())
@@ -36,8 +40,7 @@ fn an_idea_becomes_a_task_in_one_save_and_a_moved_project_keeps_both() {
     let saves = store.read().saves;
     road(&["idea", "convert", "i1"]);
     assert_eq!(store.read().saves, saves + 1, "one save for both");
-    let ledger = Ledger::open(&home);
-    let task = ledger.list().unwrap().remove(0);
+    let task = ledger.list().unwrap().remove(1);
     assert_eq!(task.title, "Build it");
     let now = plan(&home, false).unwrap();
     assert!(now.contains(&road::card_key(&task)), "{now}");
@@ -58,8 +61,6 @@ fn an_idea_becomes_a_task_in_one_save_and_a_moved_project_keeps_both() {
     back().unwrap();
     assert_eq!(ledger.list().unwrap()[0].place, home);
     assert_eq!(files(), old);
-    drop(store);
-    database::stop(&home);
 }
 
 /// Somebody worked in the new folder before the project moved there.
@@ -73,7 +74,7 @@ fn a_project_joins_the_records_of_its_new_folder_and_can_go_back() {
         fs::create_dir(place).unwrap();
         ledger.make(place, None, title, &[], false, 1).unwrap();
     }
-    let store = moved_in(&home);
+    let (store, _running) = moved_in(&home);
     let plan = |place: &Path| {
         let text = store.read().plan(place.to_str().unwrap(), false).unwrap();
         text.map(|text| text.to_string())
@@ -107,8 +108,6 @@ fn a_project_joins_the_records_of_its_new_folder_and_can_go_back() {
     ledger.make(&new, None, "Later", &[], false, 2).unwrap();
     assert!(back().is_err());
     assert_eq!(all().0.len(), 3);
-    drop(store);
-    database::stop(&home);
 }
 
 #[test]
@@ -121,7 +120,7 @@ fn a_change_of_the_tasks_goes_into_the_database_and_not_into_the_file() {
         .unwrap();
     let accept = ["It works".to_string()];
     ledger.make(&home, None, "Auto", &accept, true, 2).unwrap();
-    let store = moved_in(&home);
+    let (store, running) = moved_in(&home);
     let old = fs::read(home.join("ledger.json")).unwrap();
     let first = store.read();
 
@@ -159,13 +158,11 @@ fn a_change_of_the_tasks_goes_into_the_database_and_not_into_the_file() {
     assert!(before.n > first.n);
     assert_eq!(fs::read(home.join("ledger.json")).unwrap(), old);
     assert!(!home.join("task-archive.jsonl").exists());
-    drop(store);
-    database::stop(&home);
-    database::start(&home).unwrap();
+    drop((store, running));
+    let _running = database::start(&home).unwrap();
     assert_eq!(
         titles(&ledger),
         ["From the file", "New"],
         "after a new start"
     );
-    database::stop(&home);
 }

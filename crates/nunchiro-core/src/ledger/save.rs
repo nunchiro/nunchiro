@@ -1,17 +1,18 @@
 //! How a change of the tasks is read, finished and saved. One change at a time, under `CHANGE`.
 use super::{
     CHANGE, CLOSED_KEPT, FILE_MAX, Ledger, Place, Stored, Task, archive, cap_owed, card, close,
-    finalize_tasks, lessons, pre_m2_backup_path, results, standings,
+    finalize_tasks, lessons, pre_m2_backup_path, results, road, standings,
 };
 use crate::{database, store};
-use std::{collections::HashSet, path::Path};
+use nunchiro_store::Store;
+use std::{collections::HashSet, path::Path, sync::Arc};
 
 fn said(e: impl std::fmt::Display) -> String {
     format!("ledger.json: {e}")
 }
 /// Everything of one change, and each closed task that left the list whole. The caller holds `CHANGE`, so nobody saved
 /// other tasks since they were read.
-fn keep(db: &nunchiro_store::Store, stored: &Stored, left: &[Task]) -> Result<(), String> {
+fn keep(db: &Store, stored: &Stored, left: &[Task]) -> Result<(), String> {
     let all = serde_json::to_value(stored).map_err(said)?;
     let left = left.iter().map(serde_json::to_value);
     let left = left.collect::<Result<Vec<_>, _>>().map_err(said)?;

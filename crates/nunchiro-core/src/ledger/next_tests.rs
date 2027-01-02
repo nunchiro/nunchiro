@@ -1159,7 +1159,7 @@ fn interrupt_take(step: &'static str, point: &'static str, home: &Path, task: &T
 fn a_brief_and_its_mark_are_one_save() {
     let (home, proj, reg, ledger) = fixture("next-one-save");
     let (_, id, task) = delivery_case(&home, &proj, &reg, &ledger);
-    let store = super::database_tests::moved_in(&home);
+    let _open = super::database_tests::moved_in(&home);
     let told = || {
         let state = ledger.test_take_state(&id).unwrap();
         let briefs = Packages::open(&home).get(&task.id).unwrap().briefs.len();
@@ -1170,8 +1170,6 @@ fn a_brief_and_its_mark_are_one_save() {
     assert_eq!(told(), (0, false, false));
     take(&reg, &proj, &id, "1").unwrap();
     assert_eq!(told(), (1, true, true));
-    drop(store);
-    crate::database::stop(&home);
 }
 
 #[test]

@@ -94,7 +94,9 @@ impl Moving {
             copies: vec![],
             errors: vec![],
         };
-        if old == new {
+        // In the database the plan goes with its project. The old files stay as they are. An error there stops the move at
+        // its first change of the tasks.
+        if old == new || !matches!(crate::database::of(home), Ok(None)) {
             return mv;
         }
         // Clear both names before installing either half, even if the incoming plan is absent.

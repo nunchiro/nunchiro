@@ -1,7 +1,13 @@
 //! On a home with the task database a card and its task are one save.
 use super::*;
 use crate::{api::BoardReq, database, ledger::Ledger};
-use std::fs;
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    path::Path,
+    process::{Command, Stdio},
+    sync::atomic::{AtomicU32, Ordering},
+};
 
 #[test]
 fn a_card_and_its_task_are_one_save() {
@@ -22,7 +28,7 @@ fn a_card_and_its_task_are_one_save() {
     for half in ["prepare", "finish"] {
         database::move_home(&home, half).unwrap();
     }
-    database::start(&home).unwrap();
+    let _running = database::start(&home).unwrap();
     let store = database::of(&home).unwrap().unwrap();
     let card = || persistence::Disk::load(&home).unwrap().manual[0].clone();
     let id = card().id;
@@ -61,6 +67,154 @@ fn a_card_and_its_task_are_one_save() {
     assert!(task().is_none() && persistence::Disk::load(&home).unwrap().manual.is_empty());
     assert_eq!(store.read().saves, saves + 1, "one save for both");
     assert_eq!(files.each_ref().map(|f| fs::read(f).ok()), old);
-    drop(store);
-    database::stop(&home);
+}
+
+/// The process ends here, as by a power cut, at its save number STORE_SAVE.
+pub(crate) fn stop(at: &str) {
+    static LEFT: AtomicU32 = AtomicU32::new(0);
+    if std::env::var("STORE_STOP").is_ok_and(|stop| stop == at) {
+        let save: u32 = std::env::var("STORE_SAVE").unwrap().parse().unwrap();
+        if LEFT.fetch_add(1, Ordering::Relaxed) + 1 == save {
+            unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+        }
+    }
+}
+/// The card with its task, and the plan of the project of `home`.
+fn title(home: &Path, n: usize) {
+    let id = persistence::Disk::load(home)
+        .unwrap()
+        .manual
+        .first()
+        .map(|c| c.id.clone());
+    let put = BoardReq::BoardPut {
+        id,
+        title: format!("Title {n}"),
+        note: String::new(),
+        session_id: None,
+        column: None,
+        work: None,
+    };
+    handle(home, &[], Request::Board(put)).unwrap();
+}
+fn road(home: &Path, words: &[&str]) {
+    crate::ledger::road::operate_in_test(home, home, words);
+}
+fn plan_cards(home: &Path) -> Vec<String> {
+    let store = database::of(home).unwrap().unwrap();
+    let plan = store
+        .read()
+        .plan(home.to_str().unwrap(), false)
+        .unwrap()
+        .unwrap();
+    let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+    let stages = plan["stages"].as_array().unwrap().iter();
+    let cards = stages.flat_map(|s| s["cards"].as_array().unwrap());
+    cards.map(|c| c["id"].as_str().unwrap().into()).collect()
+}
+/// Change `n`: a new title of the card and its task, a new idea, or a task from this idea.
+fn change(home: &Path, n: usize) {
+    match n % 3 {
+        1 => title(home, n),
+        2 => road(home, &["idea", "add", &format!("Idea {n}")]),
+        _ => {
+            let cards = plan_cards(home);
+            let idea = cards.iter().find(|id| id.starts_with('i')).unwrap();
+            road(home, &["idea", "convert", idea]);
+        }
+    }
+}
+/// The title, the ideas of the plan and its tasks after `n` changes.
+fn after(n: usize) -> (String, usize, usize) {
+    let titled = if n == 0 { 0 } else { n - (n - 1) % 3 };
+    let (ideas, tasks) = ((n + 1) / 3, n / 3);
+    (format!("Title {titled}"), ideas - tasks, tasks)
+}
+fn now(home: &Path) -> (String, usize, usize) {
+    let card = persistence::Disk::load(home).unwrap().manual.remove(0);
+    let tasks = Ledger::open(home).list().unwrap();
+    let (own, made): (Vec<_>, Vec<_>) = tasks.iter().partition(|t| t.id == card.id);
+    assert_eq!(own[0].title, card.title, "the card and its task");
+    let (ideas, named): (Vec<_>, Vec<_>) = plan_cards(home)
+        .into_iter()
+        .partition(|id| id.starts_with('i'));
+    let made: std::collections::BTreeSet<_> = made
+        .into_iter()
+        .map(crate::ledger::road::card_key)
+        .collect();
+    assert_eq!(
+        made,
+        named.iter().cloned().collect(),
+        "the plan and its tasks"
+    );
+    (card.title, ideas.len(), named.len())
+}
+
+/// 60 stops with signal 9: nine at each place of a save, and 24 at any time. After the next start each change is there
+/// whole or not at all, and each one that was answered is there.
+#[test]
+fn a_stop_leaves_each_change_whole_or_not_there() {
+    let places = ["edited", "half", "given", "saved"];
+    let placed = (0..36).map(|n| (places[n % 4], n / 4 + 1));
+    for (at, save) in placed.chain((0..24).map(|n| ("", n + 1))) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(dir.path()).unwrap();
+        title(&home, 0);
+        // A plan file says only the hash of its project: the move knows the project by its task.
+        Ledger::open(&home)
+            .make(&home, None, "Base", &[], false, 1)
+            .unwrap();
+        road(&home, &["stage", "add", "Next"]);
+        for half in ["prepare", "finish"] {
+            database::move_home(&home, half).unwrap();
+        }
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--ignored", "--nocapture"])
+            .arg("board::database_tests::the_process_that_is_stopped")
+            .env("STORE_DIR", &home)
+            .env("STORE_STOP", at)
+            .env("STORE_SAVE", save.to_string())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut answered = 0;
+        for line in lines.map_while(Result::ok) {
+            let Some((_, n)) = line.rsplit_once("answered ") else {
+                continue;
+            };
+            answered = n.parse().unwrap();
+            if at.is_empty() && answered == save {
+                let (from, wait) = (std::time::Instant::now(), 300 * save as u128);
+                while from.elapsed().as_micros() < wait {
+                    std::hint::spin_loop();
+                }
+                child.kill().unwrap();
+            }
+        }
+        let end = child.wait().unwrap();
+        let signal = std::os::unix::process::ExitStatusExt::signal(&end);
+        assert_eq!(signal, Some(libc::SIGKILL), "{at} {save}: {end:?}");
+        let _running = database::start(&home).unwrap();
+        let found = now(&home);
+        let done = (answered..=answered + 1).find(|n| after(*n) == found);
+        let done = done.unwrap_or_else(|| panic!("{at} {save}: {answered} answered, {found:?}"));
+        if !at.is_empty() {
+            let kept = usize::from(at == "saved");
+            assert_eq!((answered, done), (save - 1, save - 1 + kept), "{at} {save}");
+        }
+        change(&home, done + 1);
+        assert_eq!(now(&home), after(done + 1), "{at} {save}: the next change");
+    }
+}
+#[test]
+#[ignore = "only the stop test runs it, in a process of its own"]
+fn the_process_that_is_stopped() {
+    let Some(home) = std::env::var_os("STORE_DIR").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let _running = database::start(&home).unwrap();
+    for n in 1..240 {
+        change(&home, n);
+        println!("answered {n}");
+    }
 }

@@ -38,7 +38,7 @@ mod remotes; // what a project's git remotes mean for the no-card route into mai
 mod results;
 mod said; // the whole words of the user and of reviews, for the history
 mod save; // reading, finishing and writing one change
-pub(crate) use save::{LedgerLock, together};
+pub(crate) use save::{LedgerLock, Stamp, WayBack, together};
 pub(crate) mod resume;
 pub mod review;
 pub(crate) mod road;
@@ -188,7 +188,14 @@ impl Ledger {
     }
 
     /// Ticket 1040 (Locate): the place moved; its tasks, its place record and the worktrees under it follow.
-    pub(crate) fn locate(&self, from: &Path, to: &Path) -> Result<(), String> {
+    /// With the task database it gives the way back, for a later step that fails.
+    pub(crate) fn locate(&self, from: &Path, to: &Path) -> Result<Option<WayBack>, String> {
+        match crate::database::of(self.home())? {
+            Some(db) => save::locate(self, db, from, to).map(Some),
+            None => self.move_paths(from, to).map(|()| None),
+        }
+    }
+    fn move_paths(&self, from: &Path, to: &Path) -> Result<(), String> {
         self.change(|stored| {
             let mut changed = false;
             let mut go = |p: &mut PathBuf| {
@@ -1213,6 +1220,10 @@ impl Ledger {
     /// Ticket 1095: keeps `text` as the brief of seat `session` of open task `id`. What the seat is sent: the package's
     /// block (in full) or the line that it is empty, then `text`, so `text` cannot pass for a package.
     pub fn brief(&self, id: &str, session: &str, text: &str, now: u64) -> Result<String, String> {
+        // No other change of the task comes between the check of the seat and the save of its brief.
+        together(self.home(), || self.brief_seat(id, session, text, now))
+    }
+    fn brief_seat(&self, id: &str, session: &str, text: &str, now: u64) -> Result<String, String> {
         let task = self
             .list()?
             .into_iter()

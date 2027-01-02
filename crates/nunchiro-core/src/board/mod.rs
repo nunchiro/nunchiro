@@ -118,7 +118,7 @@ pub(crate) fn needs_projection(request: &Request) -> bool {
 #[cfg(test)]
 mod card_tests;
 #[cfg(test)]
-mod database_tests;
+pub(crate) mod database_tests;
 mod items;
 #[cfg(test)]
 mod items_tests;

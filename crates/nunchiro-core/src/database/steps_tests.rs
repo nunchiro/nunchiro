@@ -22,7 +22,7 @@ fn a_worker_and_a_merge_are_noted_once_and_again_when_they_differ() {
     fs::write(&file, all.to_string()).unwrap();
     database::move_home(&home, "prepare").unwrap();
     database::move_home(&home, "finish").unwrap();
-    database::start(&home).unwrap();
+    let _running = database::start(&home).unwrap();
     let store = database::of(&home).unwrap().unwrap();
 
     let run = |model: &str, permission: &str| {
@@ -57,5 +57,4 @@ fn a_worker_and_a_merge_are_noted_once_and_again_when_they_differ() {
     *LAST.lock().unwrap() = None;
     note(&home, run("m2", "full-access"), merges("MERGED")).unwrap();
     assert_eq!(store.read().n, n, "nothing new is no row");
-    database::stop(&home);
 }

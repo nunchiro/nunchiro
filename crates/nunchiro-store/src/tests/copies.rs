@@ -298,6 +298,7 @@ fn what_a_start_refuses_is_no_good_copy() {
         "UPDATE words SET n = 1",
         "UPDATE words SET n = 9",
         "UPDATE record SET n = 9 WHERE key = 'a'",
+        "UPDATE record SET n = 1 WHERE key = 'b'",
         "DELETE FROM save WHERE id = 1",
     ];
     let dir = tempfile::tempdir().unwrap();
